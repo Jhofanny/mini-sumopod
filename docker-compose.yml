@@ -1,6 +1,10 @@
 # mini-SumoPod — Fase 0: fondasi dev lokal
 # Postgres + Redis jalan sebagai container.
 # Password dibaca dari .env (salin .env.example -> .env dulu).
+# version 3.8: dipakai docker-compose v1 (paket Ubuntu) yang butuh
+# kunci version; isinya sudah format Compose Spec modern.
+
+version: "3.8"
 
 services:
   postgres:

@@ -7,6 +7,11 @@
 
 Dibuat: 2026-12-09. Status: rencana, belum mulai coding.
 
+> **Domain: minisumopod.my.id** — dibeli user 2026-12-09. DNS masih di
+> default registrar (belum diarahkan ke server). Rencana hosting demo:
+> VPS utama 104.64.211.208 — A record `@` + `www` → 104.64.211.208,
+> nginx + Let's Encrypt saat demo siap deploy.
+
 ---
 
 ## 1. SumoPod itu apa (hasil riset, 2026-12-09)
