@@ -40,6 +40,36 @@ npm run dev
 Berhenti: `docker compose down` (data Postgres/Redis tersimpan di volume
 Docker, tidak hilang).
 
+## Catatan: Docker tidak bisa jalan di VM ini
+
+VM ini membatasi syscall yang dibutuhkan Docker (tidak ada CAP_SYS_ADMIN:
+daemon gagal bikin NAT iptables, overlayfs gagal mount, dan runc gagal
+membuat session key — container tidak bisa start sama sekali, walau
+daemon-nya jalan dengan `--iptables=false --bridge=none
+--storage-driver=vfs`). Jadi `docker-compose.yml` di atas dipakai nanti
+di mesin/VPS normal, sedangkan di VM ini Postgres + Redis dijalankan
+langsung via apt:
+
+```bash
+# Instal sekali saja
+sudo apt-get install -y postgresql redis-server
+
+# Jalankan (sekali saja setelah instal / setelah VM restart)
+sudo systemctl start postgresql redis-server
+
+# Buat user + database yang sama seperti di docker-compose.yml
+sudo -u postgres psql -c "CREATE USER sumopod WITH PASSWORD 'devpassword';"
+sudo -u postgres psql -c "CREATE DATABASE sumopod OWNER sumopod;"
+
+# Cek
+pg_isready                 # -> /var/run/postgresql:5432 - accepting connections
+redis-cli ping             # -> PONG
+psql "postgresql://sumopod:devpassword@localhost:5432/sumopod" -c "SELECT 1;"
+```
+
+Port-nya sama seperti compose (Postgres :5432, Redis :6379), jadi kode Go
+nantinya tidak perlu diubah saat pindah ke Docker.
+
 ## Struktur
 
 ```
