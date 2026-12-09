@@ -1,0 +1,9 @@
+# Rahasia — tidak pernah masuk Git
+.env
+
+# Go
+backend/mini-sumopod-api
+
+# Node
+frontend/node_modules/
+frontend/dist/
