@@ -1,0 +1,147 @@
+package main
+
+// Worker latar: creating -> running, perpanjangan billing per
+// periode, dan menandai topup kedaluwarsa. Satu goroutine, tick 1 dtk.
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log"
+	"time"
+)
+
+func (s *server) startWorker(ctx context.Context) {
+	go func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				s.workerTick()
+			}
+		}
+	}()
+}
+
+func (s *server) workerTick() {
+	s.processCreating()
+	s.processBilling()
+	_, _ = s.db.Exec(
+		`UPDATE topups SET status='expired' WHERE status='pending' AND expires_at < now()`)
+}
+
+func (s *server) processCreating() {
+	rows, err := s.db.Query(
+		`SELECT d.id, d.backend, t.image, t.container_port, d.name
+		 FROM deployments d JOIN templates t ON t.id = d.template_id
+		 WHERE d.status='creating' AND d.ready_at <= now() LIMIT 20`)
+	if err != nil {
+		return
+	}
+	type job struct {
+		id                   int64
+		backend, image, name string
+		port                 int
+	}
+	jobs := []job{}
+	for rows.Next() {
+		var j job
+		if err := rows.Scan(&j.id, &j.backend, &j.image, &j.port, &j.name); err == nil {
+			jobs = append(jobs, j)
+		}
+	}
+	rows.Close()
+	for _, j := range jobs {
+		if j.backend == "docker" {
+			containerID, hostPort, err := s.dockerRun(j.id, j.name, j.image, j.port)
+			if err != nil {
+				log.Printf("docker run deployment %d: %v", j.id, err)
+				_, _ = s.db.Exec(
+					`UPDATE deployments SET status='failed', updated_at=now() WHERE id=$1 AND status='creating'`, j.id)
+				s.logDeployment(s.db, j.id, "gagal menjalankan container: "+err.Error())
+				continue
+			}
+			_, _ = s.db.Exec(
+				`UPDATE deployments SET status='running', container_id=$2, host_port=$3,
+					url=$4, updated_at=now() WHERE id=$1 AND status='creating'`,
+				j.id, containerID, hostPort, fmt.Sprintf("http://localhost:%d", hostPort))
+			s.logDeployment(s.db, j.id, fmt.Sprintf("container %s berjalan di http://localhost:%d", j.image, hostPort))
+		} else {
+			res, _ := s.db.Exec(
+				`UPDATE deployments SET status='running', updated_at=now() WHERE id=$1 AND status='creating'`, j.id)
+			if n, _ := res.RowsAffected(); n > 0 {
+				s.logDeployment(s.db, j.id, "[simulasi] container "+j.image+" berjalan (mode simulasi, tidak ada container asli)")
+			}
+		}
+	}
+}
+
+// processBilling memperpanjang deployment running yang paid_until-nya
+// lewat: debit periode berikutnya, atau stop bila saldo kurang.
+func (s *server) processBilling() {
+	rows, err := s.db.Query(
+		`SELECT id FROM deployments WHERE status='running' AND paid_until <= now() LIMIT 50`)
+	if err != nil {
+		return
+	}
+	ids := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err == nil {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+	for _, id := range ids {
+		s.renewDeployment(id)
+	}
+}
+
+func (s *server) renewDeployment(id int64) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return
+	}
+	defer tx.Rollback()
+	var userID, price int64
+	var status, backend string
+	var paidUntil time.Time
+	err = tx.QueryRow(
+		`SELECT user_id, price_per_hour, status, backend, paid_until
+		 FROM deployments WHERE id=$1 FOR UPDATE`, id).
+		Scan(&userID, &price, &status, &backend, &paidUntil)
+	if errors.Is(err, sql.ErrNoRows) || err != nil {
+		return
+	}
+	if status != "running" || paidUntil.After(time.Now()) {
+		return
+	}
+	newPaidUntil := paidUntil.Add(s.cfg.billingPeriod)
+	if newPaidUntil.Before(time.Now()) {
+		newPaidUntil = time.Now().Add(s.cfg.billingPeriod)
+	}
+	ref := fmt.Sprintf("deployment:%d:%d", id, newPaidUntil.Unix())
+	if err := debitTx(tx, userID, price, "deployment", ref); err != nil {
+		if errors.Is(err, errInsufficient) {
+			_, _ = tx.Exec(
+				`UPDATE deployments SET status='stopped', updated_at=now() WHERE id=$1`, id)
+			prefix := ""
+			if backend == "simulated" {
+				prefix = "[simulasi] "
+			}
+			s.logDeployment(tx, id, prefix+"saldo tidak cukup untuk perpanjangan; deployment dihentikan")
+			_ = tx.Commit()
+			if backend == "docker" {
+				s.dockerStop(id)
+			}
+		}
+		return
+	}
+	_, _ = tx.Exec(
+		`UPDATE deployments SET paid_until=$2, updated_at=now() WHERE id=$1`, id, newPaidUntil)
+	_ = tx.Commit()
+}
