@@ -1,15 +1,9 @@
 package main
 
-// API mini-SumoPod — Fase 1: fondasi + auth (register/login/me/logout).
+// API mini-SumoPod — Fase 0-4: auth, topup sandbox, deploy container
+// (simulasi/docker), dan jualan kuota AI demo.
 // Stdlib net/http + database/sql; dependensi luar hanya untuk bcrypt,
 // JWT, driver Postgres, dan client Redis (lihat go.mod).
-//
-// Endpoint:
-//   GET  /health, /api/health  -> {"ok": true}
-//   POST /auth/register        -> 201 {id, email, balance, created_at}
-//   POST /auth/login           -> 200 {token, user}
-//   GET  /auth/me              -> 200 {id, email, balance, created_at} (butuh Bearer)
-//   POST /auth/logout          -> 200 {"ok": true} (mencabut sesi di Redis)
 //
 // Jalankan dari folder backend/: `go run .` (baca backend/.env dulu).
 
@@ -21,6 +15,53 @@ import (
 
 	"github.com/redis/go-redis/v9"
 )
+
+// routes mendaftarkan semua endpoint. Dipakai main() dan tes.
+func (s *server) routes() http.Handler {
+	mux := http.NewServeMux()
+
+	health := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+	}
+	mux.HandleFunc("GET /health", health)
+	mux.HandleFunc("GET /api/health", health)
+
+	// Auth (Fase 1)
+	mux.HandleFunc("/auth/register", s.handleRegister)
+	mux.HandleFunc("/auth/login", s.handleLogin)
+	mux.HandleFunc("/auth/me", s.handleMe)
+	mux.HandleFunc("/auth/logout", s.handleLogout)
+
+	// Fase 2 — dompet + topup sandbox
+	mux.HandleFunc("GET /api/wallet", s.handleWallet)
+	mux.HandleFunc("POST /api/topups", s.handleCreateTopup)
+	mux.HandleFunc("GET /api/topups", s.handleListTopups)
+	mux.HandleFunc("POST /api/topups/{id}/simulate-pay", s.handleSimulatePay)
+	mux.HandleFunc("POST /webhooks/payment-sandbox", s.handlePaymentWebhook)
+
+	// Fase 3 — katalog template + deployment
+	mux.HandleFunc("GET /api/templates", s.handleListTemplates)
+	mux.HandleFunc("POST /api/deployments", s.handleCreateDeployment)
+	mux.HandleFunc("GET /api/deployments", s.handleListDeployments)
+	mux.HandleFunc("GET /api/deployments/{id}", s.handleGetDeployment)
+	mux.HandleFunc("POST /api/deployments/{id}/stop", s.handleStopDeployment)
+	mux.HandleFunc("POST /api/deployments/{id}/start", s.handleStartDeployment)
+	mux.HandleFunc("DELETE /api/deployments/{id}", s.handleDeleteDeployment)
+	mux.HandleFunc("GET /api/deployments/{id}/logs", s.handleDeploymentLogs)
+
+	// Fase 4 — kuota AI demo + API key + chat OpenAI-compatible
+	mux.HandleFunc("GET /api/ai/models", s.handleListAIModels)
+	mux.HandleFunc("POST /api/ai/purchase", s.handlePurchaseAI)
+	mux.HandleFunc("GET /api/ai/quota", s.handleAIQuota)
+	mux.HandleFunc("POST /api/ai/keys", s.handleCreateAIKey)
+	mux.HandleFunc("GET /api/ai/keys", s.handleListAIKeys)
+	mux.HandleFunc("DELETE /api/ai/keys/{id}", s.handleDeleteAIKey)
+	mux.HandleFunc("GET /api/ai/usage", s.handleAIUsage)
+	mux.HandleFunc("POST /v1/chat/completions", s.handleChatCompletions)
+
+	return mux
+}
 
 func main() {
 	loadEnv(".env")
@@ -34,29 +75,17 @@ func main() {
 		log.Fatalf("ping redis: %v", err)
 	}
 
-	srv := &server{db: db, rdb: rdb, secret: []byte(mustEnv("JWT_SECRET"))}
-
-	mux := http.NewServeMux()
-
-	health := func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			http.Error(w, "method tidak diizinkan", http.StatusMethodNotAllowed)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+	cfg := loadConfig()
+	srv := &server{
+		db: db, rdb: rdb, secret: []byte(mustEnv("JWT_SECRET")),
+		cfg: cfg, provider: newProvider(cfg.aiProvider),
 	}
-	mux.HandleFunc("/health", health)
-	mux.HandleFunc("/api/health", health)
+	srv.startWorker(context.Background())
 
-	mux.HandleFunc("/auth/register", srv.handleRegister)
-	mux.HandleFunc("/auth/login", srv.handleLogin)
-	mux.HandleFunc("/auth/me", srv.handleMe)
-	mux.HandleFunc("/auth/logout", srv.handleLogout)
-
-	addr := ":8080"
-	log.Printf("API mini-SumoPod jalan di http://localhost%s", addr)
-	if err := http.ListenAndServe(addr, mux); err != nil {
+	addr := ":" + envOr("PORT", "8080")
+	log.Printf("API mini-SumoPod jalan di http://localhost%s (sandbox=%v deploy=%s ai=%s)",
+		addr, cfg.sandboxMode, cfg.deployBackend, cfg.aiProvider)
+	if err := http.ListenAndServe(addr, srv.routes()); err != nil {
 		log.Fatal(err)
 	}
 }

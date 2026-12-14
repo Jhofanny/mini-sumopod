@@ -26,9 +26,11 @@ import (
 )
 
 type server struct {
-	db     *sql.DB
-	rdb    *redis.Client
-	secret []byte
+	db       *sql.DB
+	rdb      *redis.Client
+	secret   []byte
+	cfg      appConfig
+	provider aiProvider
 }
 
 const sessionTTL = 24 * time.Hour
@@ -148,9 +150,11 @@ func (s *server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusMethodNotAllowed, "method tidak diizinkan")
 		return
 	}
+	if s.rateLimited(w, r, "auth:"+clientIP(r), s.cfg.rateAuth) {
+		return
+	}
 	var req authRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, "body bukan JSON")
+	if !decodeJSON(w, r, bodyLimit, &req) {
 		return
 	}
 	req.Email = strings.TrimSpace(strings.ToLower(req.Email))
@@ -189,9 +193,11 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusMethodNotAllowed, "method tidak diizinkan")
 		return
 	}
+	if s.rateLimited(w, r, "auth:"+clientIP(r), s.cfg.rateAuth) {
+		return
+	}
 	var req authRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, "body bukan JSON")
+	if !decodeJSON(w, r, bodyLimit, &req) {
 		return
 	}
 	req.Email = strings.TrimSpace(strings.ToLower(req.Email))

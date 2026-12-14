@@ -7,7 +7,9 @@ import (
 	"bufio"
 	"log"
 	"os"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // loadEnv membaca file .env kalau ada. Variabel yang sudah ada di
@@ -52,4 +54,49 @@ func mustEnv(key string) string {
 		log.Fatalf("%s kosong — isi di backend/.env", key)
 	}
 	return v
+}
+
+// appConfig: pengaturan Fase 2-4 dari environment.
+// Default aman untuk dev/demo dan jujur diberi label sandbox/simulasi.
+type appConfig struct {
+	sandboxMode   bool          // SANDBOX_MODE (default true): tombol simulate-pay aktif
+	webhookSecret string        // SANDBOX_WEBHOOK_SECRET
+	deployBackend string        // DEPLOY_BACKEND: "simulated" (default) | "docker"
+	billingPeriod time.Duration // BILLING_PERIOD_SECONDS (default 3600 = 1 jam)
+	aiProvider    string        // AI_PROVIDER: "mock" (default)
+	rateAuth      int           // request/menit per IP untuk register+login
+	rateTopup     int           // request/menit per user untuk buat topup
+	rateChat      int           // request/menit per API key untuk chat
+}
+
+func defaultConfig() appConfig {
+	return appConfig{
+		sandboxMode:   true,
+		deployBackend: "simulated",
+		billingPeriod: time.Hour,
+		aiProvider:    "mock",
+		rateAuth:      60,
+		rateTopup:     30,
+		rateChat:      60,
+	}
+}
+
+func loadConfig() appConfig {
+	cfg := defaultConfig()
+	if v := os.Getenv("SANDBOX_MODE"); v != "" {
+		cfg.sandboxMode = v == "true" || v == "1"
+	}
+	cfg.webhookSecret = os.Getenv("SANDBOX_WEBHOOK_SECRET")
+	if v := os.Getenv("DEPLOY_BACKEND"); v == "docker" {
+		cfg.deployBackend = "docker"
+	}
+	if v := os.Getenv("BILLING_PERIOD_SECONDS"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 10 {
+			cfg.billingPeriod = time.Duration(n) * time.Second
+		}
+	}
+	if v := os.Getenv("AI_PROVIDER"); v != "" {
+		cfg.aiProvider = v
+	}
+	return cfg
 }
