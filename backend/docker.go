@@ -4,7 +4,8 @@ package main
 // /var/run/docker.sock (tanpa dependensi tambahan). Hanya aktif bila
 // DEPLOY_BACKEND=docker. Keamanan:
 // - image hanya dari katalog template (allowlist), bukan input user
-// - limit CPU/memori, label minisumopod, port hanya di 127.0.0.1
+// - limit CPU/memori, label minisumopod; port di 127.0.0.1 saja,
+//   kecuali DEPLOY_PUBLIC_HOST diisi -> bind 0.0.0.0 + URL publik
 // - nama container dari id deployment, bukan nama bebas user
 
 import (
@@ -50,6 +51,30 @@ func dockerDo(method, path string, body any) (int, []byte, error) {
 	return resp.StatusCode, b, nil
 }
 
+// deployBindIP: alamat bind port container di host. Tanpa
+// DEPLOY_PUBLIC_HOST container hanya bisa diakses dari host itu
+// sendiri (aman untuk dev); dengan host publik, port acak dibuka
+// ke semua interface supaya URL http://<host>:<port> bisa dibuka
+// dari internet. Firewall host tetap tanggung jawab operator.
+func (s *server) deployBindIP() string {
+	if s.cfg.deployPublicHost != "" {
+		return "0.0.0.0"
+	}
+	return "127.0.0.1"
+}
+
+// deploymentURL membangun URL publik deployment docker dari host
+// port hasil mapping acak.
+func (s *server) deploymentURL(hostPort int) string {
+	if hostPort <= 0 {
+		return ""
+	}
+	if s.cfg.deployPublicHost != "" {
+		return fmt.Sprintf("http://%s:%d", s.cfg.deployPublicHost, hostPort)
+	}
+	return fmt.Sprintf("http://localhost:%d", hostPort)
+}
+
 func (s *server) containerIDOf(deploymentID int64) string {
 	var cid string
 	_ = s.db.QueryRow(`SELECT container_id FROM deployments WHERE id=$1`, deploymentID).Scan(&cid)
@@ -71,7 +96,7 @@ func (s *server) dockerRun(deploymentID int64, name, image string, containerPort
 		"ExposedPorts": map[string]any{portKey: map[string]any{}},
 		"HostConfig": map[string]any{
 			"PortBindings": map[string]any{
-				portKey: []map[string]string{{"HostIp": "127.0.0.1", "HostPort": ""}},
+				portKey: []map[string]string{{"HostIp": s.deployBindIP(), "HostPort": ""}},
 			},
 			"Memory":      512 << 20,   // 512 MB
 			"NanoCpus":    500_000_000, // 0.5 CPU

@@ -85,6 +85,7 @@ cd frontend && npm install && npm run dev   # http://localhost:5173
 | `SANDBOX_MODE` | `true` | Izinkan tombol simulasi bayar topup |
 | `SANDBOX_WEBHOOK_SECRET` | — | Secret header webhook pembayaran sandbox |
 | `DEPLOY_BACKEND` | `simulated` | `simulated` atau `docker` |
+| `DEPLOY_PUBLIC_HOST` | — (kosong) | Host publik deployment docker, mis. IP VPS. Terisi: container bind `0.0.0.0` port acak, URL `http://<host>:<port>`. Kosong: bind `127.0.0.1`, URL `http://localhost:<port>` |
 | `BILLING_PERIOD_SECONDS` | `3600` | Periode tagihan deployment (harga per jam) |
 | `AI_PROVIDER` | `mock` | Provider AI (mock demo; siap diganti asli) |
 

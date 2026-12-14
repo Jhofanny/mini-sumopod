@@ -68,8 +68,8 @@ func (s *server) processCreating() {
 			_, _ = s.db.Exec(
 				`UPDATE deployments SET status='running', container_id=$2, host_port=$3,
 					url=$4, updated_at=now() WHERE id=$1 AND status='creating'`,
-				j.id, containerID, hostPort, fmt.Sprintf("http://localhost:%d", hostPort))
-			s.logDeployment(s.db, j.id, fmt.Sprintf("container %s berjalan di http://localhost:%d", j.image, hostPort))
+				j.id, containerID, hostPort, s.deploymentURL(hostPort))
+			s.logDeployment(s.db, j.id, fmt.Sprintf("container %s berjalan di %s", j.image, s.deploymentURL(hostPort)))
 		} else {
 			res, _ := s.db.Exec(
 				`UPDATE deployments SET status='running', updated_at=now() WHERE id=$1 AND status='creating'`, j.id)
