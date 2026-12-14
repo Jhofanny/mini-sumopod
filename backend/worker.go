@@ -36,28 +36,28 @@ func (s *server) workerTick() {
 
 func (s *server) processCreating() {
 	rows, err := s.db.Query(
-		`SELECT d.id, d.backend, t.image, t.container_port, d.name
+		`SELECT d.id, d.backend, t.image, t.container_port, d.name, t.slug
 		 FROM deployments d JOIN templates t ON t.id = d.template_id
 		 WHERE d.status='creating' AND d.ready_at <= now() LIMIT 20`)
 	if err != nil {
 		return
 	}
 	type job struct {
-		id                   int64
-		backend, image, name string
-		port                 int
+		id                         int64
+		backend, image, name, slug string
+		port                       int
 	}
 	jobs := []job{}
 	for rows.Next() {
 		var j job
-		if err := rows.Scan(&j.id, &j.backend, &j.image, &j.port, &j.name); err == nil {
+		if err := rows.Scan(&j.id, &j.backend, &j.image, &j.port, &j.name, &j.slug); err == nil {
 			jobs = append(jobs, j)
 		}
 	}
 	rows.Close()
 	for _, j := range jobs {
 		if j.backend == "docker" {
-			containerID, hostPort, err := s.dockerRun(j.id, j.name, j.image, j.port)
+			containerID, hostPort, err := s.dockerRun(j.id, j.slug, j.image, j.port)
 			if err != nil {
 				log.Printf("docker run deployment %d: %v", j.id, err)
 				_, _ = s.db.Exec(
@@ -70,11 +70,17 @@ func (s *server) processCreating() {
 					url=$4, updated_at=now() WHERE id=$1 AND status='creating'`,
 				j.id, containerID, hostPort, s.deploymentURL(hostPort))
 			s.logDeployment(s.db, j.id, fmt.Sprintf("container %s berjalan di %s", j.image, s.deploymentURL(hostPort)))
+			if needsDatabase(j.slug) {
+				s.logDeployment(s.db, j.id, "database MariaDB pendamping berjalan di network internal (tanpa port publik); WordPress mungkin perlu beberapa detik sampai database siap")
+			}
 		} else {
 			res, _ := s.db.Exec(
 				`UPDATE deployments SET status='running', updated_at=now() WHERE id=$1 AND status='creating'`, j.id)
 			if n, _ := res.RowsAffected(); n > 0 {
 				s.logDeployment(s.db, j.id, "[simulasi] container "+j.image+" berjalan (mode simulasi, tidak ada container asli)")
+				if needsDatabase(j.slug) {
+					s.logDeployment(s.db, j.id, "[simulasi] database MariaDB pendamping ikut disimulasikan (mode docker: container MariaDB asli di network internal)")
+				}
 			}
 		}
 	}

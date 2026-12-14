@@ -149,7 +149,19 @@ Alur UI juga diverifikasi end-to-end dengan Playwright (desktop 1440 + HP
   di sana), perlu uji di host ber-Docker.
 - AI mock: jawaban demo deterministik, token dihitung perkiraan; provider
   asli tinggal mengimplementasikan interface di `backend/provider.go`.
-- WordPress satu container tanpa database terpisah.
+- WordPress (mode `docker`) berjalan dengan container MariaDB
+  pendamping per deployment: network internal khusus deployment itu
+  (database tanpa port publik), volume data sendiri, password acak
+  per deployment; stop/start/hapus ikut mengelola pendampingnya dan
+  start ulang memakai password lama dari container pendamping supaya
+  data di volume tetap bisa dibuka. Batasan jujur: logika ini baru
+  teruji unit (builder container/nama/env) karena VM dev tidak bisa
+  menjalankan Docker — uji end-to-end perlu host ber-Docker; file
+  WordPress (tema/plugin/upload) belum punya volume sendiri, jadi
+  yang awet antar start ulang adalah databasenya; sesaat setelah
+  deploy, WordPress bisa menampilkan error koneksi database sampai
+  MariaDB selesai inisialisasi (refresh saja). Mode `simulated`
+  melabeli pendamping ini sebagai simulasi di log.
 
 ## Struktur
 
