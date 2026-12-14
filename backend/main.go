@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 )
@@ -85,7 +86,14 @@ func main() {
 	addr := ":" + envOr("PORT", "8080")
 	log.Printf("API mini-SumoPod jalan di http://localhost%s (sandbox=%v deploy=%s ai=%s)",
 		addr, cfg.sandboxMode, cfg.deployBackend, cfg.aiProvider)
-	if err := http.ListenAndServe(addr, srv.routes()); err != nil {
+	httpSrv := &http.Server{
+		Addr: addr, Handler: srv.routes(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+	if err := httpSrv.ListenAndServe(); err != nil {
 		log.Fatal(err)
 	}
 }

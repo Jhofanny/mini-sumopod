@@ -114,7 +114,7 @@ func (s *server) authenticate(r *http.Request) (user, string, error) {
 	}
 	raw := strings.TrimPrefix(h, "Bearer ")
 	tok, err := jwt.Parse(raw, func(t *jwt.Token) (any, error) {
-		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
+		if t.Method != jwt.SigningMethodHS256 {
 			return nil, errors.New("metode tanda tangan tidak didukung")
 		}
 		return s.secret, nil

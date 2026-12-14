@@ -193,7 +193,7 @@ func (s *server) handleCreateDeployment(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	// Prabayar 1 jam pertama, atomik dengan pembuatan deployment.
-	ref := fmt.Sprintf("deployment:%d:%d", depID, paidUntil.Unix())
+	ref := fmt.Sprintf("deployment:%d:%d:%d", depID, paidUntil.Unix(), time.Now().UnixNano())
 	if err := debitTx(tx, u.ID, tmpl.PricePerHour, "deployment", ref); err != nil {
 		if errors.Is(err, errInsufficient) {
 			writeErr(w, http.StatusPaymentRequired, "saldo tidak cukup untuk 1 jam pertama")
@@ -333,7 +333,7 @@ func (s *server) handleStartDeployment(w http.ResponseWriter, r *http.Request) {
 	// paid_until sudah lewat -> debit 1 periode lagi.
 	if !paidUntil.After(now) {
 		newPaidUntil := now.Add(s.cfg.billingPeriod)
-		ref := fmt.Sprintf("deployment:%d:%d", d.ID, newPaidUntil.Unix())
+		ref := fmt.Sprintf("deployment:%d:%d:%d", d.ID, newPaidUntil.Unix(), time.Now().UnixNano())
 		if err := debitTx(tx, u.ID, d.PricePerHour, "deployment", ref); err != nil {
 			if errors.Is(err, errInsufficient) {
 				writeErr(w, http.StatusPaymentRequired, "saldo tidak cukup untuk memulai lagi")

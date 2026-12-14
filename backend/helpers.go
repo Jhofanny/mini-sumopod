@@ -96,3 +96,16 @@ func validIdempotencyKey(k string) bool {
 }
 
 var errInsufficient = errors.New("saldo tidak cukup")
+
+// decodeJSONBody seperti decodeJSON tapi mengembalikan error, supaya
+// pemanggil bisa menulis format error sendiri (mis. OpenAI-style).
+func decodeJSONBody(r *http.Request, v any) error {
+	dec := json.NewDecoder(r.Body)
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return errors.New("body harus satu objek JSON")
+	}
+	return nil
+}

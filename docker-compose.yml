@@ -1,9 +1,8 @@
-# mini-SumoPod — Fase 0: fondasi dev lokal
-# Postgres + Redis jalan sebagai container.
-# Password dibaca dari .env (salin .env.example -> .env dulu).
-# version 3.8: dipakai docker-compose v1 (paket Ubuntu) yang butuh
-# kunci version; isinya sudah format Compose Spec modern.
-
+# mini-SumoPod — stack lengkap: Postgres + Redis + backend Go + frontend.
+# Salin .env.example -> .env dan backend/.env.example -> backend/.env dulu.
+# Catatan: di VM dev Muse, Docker tidak bisa jalan; Postgres+Redis
+# native dipakai sebagai gantinya (lihat README). Compose ini untuk
+# mesin/VPS yang Dockernya normal.
 version: "3.8"
 
 services:
@@ -11,7 +10,7 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: sumopod
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-devpassword}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: sumopod
     ports:
       - "5432:5432"
@@ -35,6 +34,38 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  backend:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgres://sumopod:${POSTGRES_PASSWORD}@postgres:5432/sumopod?sslmode=disable
+      REDIS_ADDR: redis:6379
+      JWT_SECRET: ${JWT_SECRET}
+      PORT: "8080"
+      SANDBOX_MODE: ${SANDBOX_MODE:-true}
+      SANDBOX_WEBHOOK_SECRET: ${SANDBOX_WEBHOOK_SECRET:-}
+      DEPLOY_BACKEND: ${DEPLOY_BACKEND:-simulated}
+      BILLING_PERIOD_SECONDS: ${BILLING_PERIOD_SECONDS:-3600}
+      AI_PROVIDER: ${AI_PROVIDER:-mock}
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    # Untuk DEPLOY_BACKEND=docker, backend butuh akses Docker socket:
+    # volumes:
+    #   - /var/run/docker.sock:/var/run/docker.sock
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend.Dockerfile
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend
 
 volumes:
   pgdata:

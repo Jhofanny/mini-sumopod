@@ -124,7 +124,7 @@ func (s *server) renewDeployment(id int64) {
 	if newPaidUntil.Before(time.Now()) {
 		newPaidUntil = time.Now().Add(s.cfg.billingPeriod)
 	}
-	ref := fmt.Sprintf("deployment:%d:%d", id, newPaidUntil.Unix())
+	ref := fmt.Sprintf("deployment:%d:%d:%d", id, newPaidUntil.Unix(), time.Now().UnixNano())
 	if err := debitTx(tx, userID, price, "deployment", ref); err != nil {
 		if errors.Is(err, errInsufficient) {
 			_, _ = tx.Exec(

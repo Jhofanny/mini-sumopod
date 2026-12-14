@@ -73,9 +73,11 @@ func (s *server) dockerRun(deploymentID int64, name, image string, containerPort
 			"PortBindings": map[string]any{
 				portKey: []map[string]string{{"HostIp": "127.0.0.1", "HostPort": ""}},
 			},
-			"Memory":   512 << 20,   // 512 MB
-			"NanoCpus": 500_000_000, // 0.5 CPU
-			"CapDrop":  []string{"ALL"},
+			"Memory":      512 << 20,   // 512 MB
+			"NanoCpus":    500_000_000, // 0.5 CPU
+			"CapDrop":     []string{"ALL"},
+			"SecurityOpt": []string{"no-new-privileges"},
+			"PidsLimit":   256,
 		},
 	}
 	cname := fmt.Sprintf("minisumopod-%d", deploymentID)
