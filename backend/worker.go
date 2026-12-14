@@ -29,6 +29,7 @@ func (s *server) startWorker(ctx context.Context) {
 
 func (s *server) workerTick() {
 	s.processCreating()
+	s.processContainerHealth()
 	s.processBilling()
 	_, _ = s.db.Exec(
 		`UPDATE topups SET status='expired' WHERE status='pending' AND expires_at < now()`)
@@ -150,4 +151,62 @@ func (s *server) renewDeployment(id int64) {
 	_, _ = tx.Exec(
 		`UPDATE deployments SET paid_until=$2, updated_at=now() WHERE id=$1`, id, newPaidUntil)
 	_ = tx.Commit()
+}
+
+// processContainerHealth memeriksa deployment docker yang statusnya
+// "running": container yang exited/hilang ditandai "failed" + log,
+// bukan dibiarkan "running" palsu. Penagihan berhenti karena
+// processBilling hanya memperpanjang status running. Docker yang
+// sesaat tidak terjangkau TIDAK menandai gagal (bisa pulih sendiri).
+func (s *server) processContainerHealth() {
+	rows, err := s.db.Query(
+		`SELECT id, container_id, updated_at FROM deployments
+		 WHERE status='running' AND backend='docker' AND container_id <> ''
+		 ORDER BY id LIMIT 50`)
+	if err != nil {
+		return
+	}
+	type item struct {
+		id          int64
+		containerID string
+		updatedAt   time.Time
+	}
+	items := []item{}
+	for rows.Next() {
+		var it item
+		if err := rows.Scan(&it.id, &it.containerID, &it.updatedAt); err == nil {
+			items = append(items, it)
+		}
+	}
+	rows.Close()
+	for _, it := range items {
+		st, err := dockerContainerState(it.containerID)
+		if err != nil {
+			if errors.Is(err, errContainerGone) {
+				s.markDeploymentFailed(it.id,
+					"container tidak ditemukan lagi di Docker; deployment ditandai gagal, penagihan berhenti")
+			}
+			continue // Docker tidak terjangkau: jangan vonis gagal
+		}
+		if containerVerdict(st, time.Since(it.updatedAt)) == verdictFailed {
+			s.markDeploymentFailed(it.id, fmt.Sprintf(
+				"container berhenti tidak terduga (status %s, exit code %d); deployment ditandai gagal, penagihan berhenti — periksa log, lalu Start untuk mencoba lagi",
+				st.Status, st.ExitCode))
+		}
+	}
+}
+
+// markDeploymentFailed mengubah running/creating -> failed sekali
+// saja (guard status) dan mencatat alasannya di log deployment.
+func (s *server) markDeploymentFailed(id int64, reason string) {
+	res, err := s.db.Exec(
+		`UPDATE deployments SET status='failed', updated_at=now()
+		 WHERE id=$1 AND status IN ('running','creating')`, id)
+	if err != nil {
+		return
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		s.logDeployment(s.db, id, reason)
+		log.Printf("deployment %d gagal: %s", id, reason)
+	}
 }

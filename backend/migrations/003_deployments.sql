@@ -16,7 +16,7 @@ INSERT INTO templates (slug, name, description, image, container_port, price_per
  ('n8n',         'n8n',          'Otomasi workflow visual (alternatif Zapier) yang bisa di-host sendiri.', 'n8nio/n8n:latest',          5678, 500, '1 vCPU · 1 GB RAM · 5 GB disk', 'workflow'),
  ('uptime-kuma', 'Uptime Kuma',  'Monitor uptime website & layanan dengan halaman status.',                  'louislam/uptime-kuma:1',    3001, 250, '0.5 vCPU · 512 MB RAM · 2 GB disk', 'pulse'),
  ('wordpress',   'WordPress',    'CMS blog & website paling populer. (Demo: satu container, database terpisah menyusul.)', 'wordpress:latest', 80, 500, '1 vCPU · 1 GB RAM · 10 GB disk', 'globe'),
- ('static-web',  'Static Web',   'Web server nginx ringan untuk situs statis HTML/CSS/JS.',                  'nginx:alpine',              80,   150, '0.25 vCPU · 256 MB RAM · 1 GB disk', 'file')
+ ('static-web',  'Static Web',   'Web server nginx ringan untuk situs statis HTML/CSS/JS.',                  'nginxinc/nginx-unprivileged:alpine', 8080,   150, '0.25 vCPU · 256 MB RAM · 1 GB disk', 'file')
 ON CONFLICT (slug) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS deployments (

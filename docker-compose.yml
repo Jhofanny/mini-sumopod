@@ -55,7 +55,15 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    # Untuk DEPLOY_BACKEND=docker, backend butuh akses Docker socket:
+    # Untuk DEPLOY_BACKEND=docker, backend butuh akses Docker socket.
+    # Backend jalan sebagai user non-root (uid 10001), sedangkan socket
+    # dimiliki grup docker di host — tanpa group_add, akses socket
+    # ditolak (permission denied). Isi gid grup docker host kamu:
+    #   getent group docker   # contoh hasil: docker:x:998:...
+    # lalu aktifkan dua blok di bawah (998 hanya contoh dari satu VPS,
+    # gid bisa berbeda di host lain):
+    # group_add:
+    #   - "998"
     # volumes:
     #   - /var/run/docker.sock:/var/run/docker.sock
 

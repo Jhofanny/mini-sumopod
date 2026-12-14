@@ -51,8 +51,22 @@ docker compose up -d --build  # postgres + redis + backend + frontend
 
 Untuk deploy container **asli**, set `DEPLOY_BACKEND=docker` dan aktifkan
 mount `/var/run/docker.sock` pada service backend di `docker-compose.yml`
-(lihat komentar di file itu). Peringatan: akses Docker socket setara root
-host — hanya untuk host demo terisolasi.
+(lihat komentar di file itu). Backend berjalan sebagai user non-root
+(uid 10001), jadi ia juga butuh `group_add` berisi gid grup `docker` di
+host supaya boleh membuka socket — cek dengan `getent group docker`
+(di satu VPS contoh gid-nya 998; host lain bisa berbeda). Tanpa itu
+deploy docker gagal `permission denied` saat membuka socket.
+Peringatan: akses Docker socket setara root host — hanya untuk host
+demo terisolasi.
+
+Catatan template mode docker: semua container `CapDrop ALL` dengan
+capability minimal per template (WordPress dapat cap file/uid +
+`NET_BIND_SERVICE`; n8n, Uptime Kuma, dan Static Web tanpa capability —
+Static Web memakai `nginxinc/nginx-unprivileged:alpine` port 8080
+karena `nginx:alpine` crash tanpa `CHOWN`). Worker memeriksa container
+yang `running` secara berkala: container yang exited/hilang ditandai
+`failed` + log dan penagihannya berhenti, bukan dibiarkan `running`
+palsu.
 
 ### Cara dev tanpa Docker
 

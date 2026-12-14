@@ -114,10 +114,10 @@ func (s *server) buildAppContainerBody(deploymentID int64, slug, image string, c
 		"SecurityOpt": []string{"no-new-privileges"},
 		"PidsLimit":   256,
 	}
+	if caps := capAddFor(slug); len(caps) > 0 {
+		hostConfig["CapAdd"] = caps
+	}
 	if slug == "wordpress" {
-		// Entrypoint WordPress menyalin file sebagai root lalu Apache
-		// turun ke www-data: butuh cap file/uid ini, sisanya tetap drop.
-		hostConfig["CapAdd"] = []string{"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID"}
 		hostConfig["Memory"] = 768 << 20
 	}
 	body := map[string]any{
@@ -134,6 +134,24 @@ func (s *server) buildAppContainerBody(deploymentID int64, slug, image string, c
 		body["Env"] = env
 	}
 	return body
+}
+
+// capAddFor: capability minimal per template di atas CapDrop ALL.
+// Pelajaran deploy asli: nginx:alpine crash dengan CapDrop ALL
+// (chown /var/cache/nginx/client_temp: operation not permitted),
+// jadi static-web memakai image unprivileged (jalan sebagai user
+// biasa, port 8080) yang memang dirancang tanpa capability.
+//   - wordpress: entrypoint menyalin file sebagai root, Apache turun
+//     ke www-data, bind port 80 -> cap file/uid + NET_BIND_SERVICE.
+//   - n8n: jalan sebagai user node, tidak butuh capability.
+//   - uptime-kuma: jalan sebagai root, menulis datanya sendiri,
+//     tidak chown saat start -> tidak butuh capability.
+//   - static-web (nginx-unprivileged): tanpa capability.
+func capAddFor(slug string) []string {
+	if slug == "wordpress" {
+		return []string{"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID", "NET_BIND_SERVICE"}
+	}
+	return nil
 }
 
 // buildDBContainerBody: MariaDB pendamping. Tanpa ExposedPorts /
@@ -350,6 +368,15 @@ func (s *server) dockerRun(deploymentID int64, slug, image string, containerPort
 	if code >= 300 && code != 304 {
 		return "", 0, fmt.Errorf("docker start %d: %s", code, strings.TrimSpace(string(b)))
 	}
+	// Cek container tidak langsung crash (mis. entrypoint gagal):
+	// deployment tidak boleh dilaporkan "running" padahal exited.
+	// Worker juga memeriksa berkala untuk crash di kemudian hari.
+	time.Sleep(800 * time.Millisecond)
+	if st, err := dockerContainerState(created.ID); err == nil {
+		if verdict := containerVerdict(st, 0); verdict == verdictFailed {
+			return "", 0, fmt.Errorf("container langsung berhenti (status %s, exit code %d) — lihat log container", st.Status, st.ExitCode)
+		}
+	}
 	// Baca host port hasil mapping acak.
 	_, b, err = dockerDo("GET", "/containers/"+created.ID+"/json", nil)
 	if err != nil {
@@ -433,4 +460,80 @@ func (s *server) dockerLogs(deploymentID int64) []string {
 		lines = lines[len(lines)-100:]
 	}
 	return lines
+}
+
+// containerState: potongan State dari inspect container Docker.
+type containerState struct {
+	Status   string // created|running|paused|restarting|exited|dead
+	Running  bool
+	ExitCode int
+}
+
+func parseContainerState(body []byte) (containerState, error) {
+	var inspect struct {
+		State struct {
+			Status   string `json:"Status"`
+			Running  bool   `json:"Running"`
+			ExitCode int    `json:"ExitCode"`
+		} `json:"State"`
+	}
+	if err := json.Unmarshal(body, &inspect); err != nil {
+		return containerState{}, err
+	}
+	return containerState{
+		Status: inspect.State.Status, Running: inspect.State.Running,
+		ExitCode: inspect.State.ExitCode,
+	}, nil
+}
+
+// dockerContainerState meng-inspect container; error bila Docker
+// tidak terjangkau atau container tidak ada (404 dibedakan lewat
+// errContainerGone supaya worker bisa menandai failed, sedangkan
+// Docker mati sesaat tidak boleh memalsukan kegagalan).
+var errContainerGone = fmt.Errorf("container tidak ditemukan di Docker")
+
+func dockerContainerState(containerID string) (containerState, error) {
+	code, b, err := dockerDo("GET", "/containers/"+containerID+"/json", nil)
+	if err != nil {
+		return containerState{}, err
+	}
+	if code == 404 {
+		return containerState{}, errContainerGone
+	}
+	if code >= 300 {
+		return containerState{}, fmt.Errorf("docker inspect %d", code)
+	}
+	return parseContainerState(b)
+}
+
+type healthVerdict int
+
+const (
+	verdictOK healthVerdict = iota
+	verdictWait
+	verdictFailed
+)
+
+// containerVerdict menilai kesehatan container deployment running.
+// age = lama sejak deployment terakhir berubah status (untuk masa
+// tenggang status transisi). exited/dead selalu gagal; status
+// transisi (created/restarting/paused) ditunggu sampai 2 menit.
+func containerVerdict(st containerState, age time.Duration) healthVerdict {
+	if st.Running || st.Status == "running" {
+		return verdictOK
+	}
+	switch st.Status {
+	case "exited", "dead":
+		return verdictFailed
+	case "created", "restarting", "paused":
+		if age > 2*time.Minute {
+			return verdictFailed
+		}
+		return verdictWait
+	default:
+		if age > 2*time.Minute {
+			return verdictFailed
+		}
+		return verdictWait
+	}
 }
