@@ -12,9 +12,9 @@ SumoPod asli: **Go + React (Vite) + Postgres + Redis**.
 > Bukan layanan SumoPod resmi.
 
 **Preview live (VPS cadangan, mode Docker asli):**
-https://minisumopod.139-59-255-222.nip.io — daftar sendiri, topup
+https://minisumopod.my.id — daftar sendiri, topup
 sandbox, deploy container beneran, beli kuota AI demo. Screenshot
-verifikasi di `shots-vps/`.
+verifikasi di `shots-vps/` dan `shots-domain/`.
 
 ## Fitur
 
