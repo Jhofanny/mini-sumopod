@@ -1,7 +1,12 @@
 package main
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -130,5 +135,68 @@ func TestRateLimitTopup(t *testing.T) {
 		"amount": 10000, "method": "qris", "idempotency_key": "idem-rate-3"})
 	if code != 429 {
 		t.Fatalf("request ke-3 harus 429, dapat %d", code)
+	}
+}
+
+// Webhook HMAC-SHA256: tanda tangan benar mengkredit, tanda tangan
+// salah ditolak (walau secret statis benar), body diubah setelah
+// ditandatangani ditolak, secret statis lama tetap jalan.
+func TestWebhookHMACSignature(t *testing.T) {
+	s, h := newTestServer(t)
+	u, tok := makeUser(t, s, "hmac@test.id", 0)
+	_, body := doReq(t, h, "POST", "/api/topups", tok, map[string]any{
+		"amount": 30000, "method": "qris", "idempotency_key": "idem-hmac-1"})
+	ref := body["reference"].(string)
+	payload := map[string]any{"reference": ref, "amount": 30000, "status": "paid"}
+	raw, _ := json.Marshal(payload)
+	raw = append(raw, '\n') // json.Encoder di harness menambah newline
+	sign := func(secret string, b []byte) string {
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write(b)
+		return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	}
+
+	// Tanda tangan salah -> 401, saldo tidak berubah.
+	code, _ := doReqHeaders(t, h, "POST", "/webhooks/payment-sandbox",
+		map[string]string{"X-Sandbox-Signature": sign("secret-lain", raw)}, payload)
+	if code != 401 {
+		t.Fatalf("HMAC salah harus 401, dapat %d", code)
+	}
+	// Tanda tangan salah + secret statis benar -> tetap 401.
+	code, _ = doReqHeaders(t, h, "POST", "/webhooks/payment-sandbox",
+		map[string]string{
+			"X-Sandbox-Signature": "sha256=0000",
+			"X-Sandbox-Secret":    "test-webhook-secret",
+		}, payload)
+	if code != 401 {
+		t.Fatalf("HMAC rusak harus 401 walau secret benar, dapat %d", code)
+	}
+	// Body diubah setelah ditandatangani (amount diganti) -> 401.
+	tampered := map[string]any{"reference": ref, "amount": 99000, "status": "paid"}
+	code, _ = doReqHeaders(t, h, "POST", "/webhooks/payment-sandbox",
+		map[string]string{"X-Sandbox-Signature": sign("test-webhook-secret", raw)}, tampered)
+	if code != 401 {
+		t.Fatalf("body diubah harus 401, dapat %d", code)
+	}
+	if b := balanceOf(t, s, u.ID); b != 0 {
+		t.Fatalf("saldo tidak boleh berubah sebelum webhook valid, dapat %d", b)
+	}
+	// Tanda tangan benar -> kredit; replay tidak double.
+	for i := 0; i < 2; i++ {
+		code, _ = doReqHeaders(t, h, "POST", "/webhooks/payment-sandbox",
+			map[string]string{"X-Sandbox-Signature": sign("test-webhook-secret", raw)}, payload)
+		if code != 200 {
+			t.Fatalf("HMAC benar #%d harus 200, dapat %d", i, code)
+		}
+	}
+	if b := balanceOf(t, s, u.ID); b != 30000 {
+		t.Fatalf("saldo harus 30000, dapat %d", b)
+	}
+	// Unit: format tanpa prefix sha256= juga diterima; sampah ditolak.
+	if !verifySandboxSignature("k", raw, strings.TrimPrefix(sign("k", raw), "sha256=")) {
+		t.Fatalf("hex polos harus diterima")
+	}
+	if verifySandboxSignature("k", raw, "bukan-hex") || verifySandboxSignature("k", raw, "") {
+		t.Fatalf("tanda tangan sampah harus ditolak")
 	}
 }

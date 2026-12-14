@@ -95,7 +95,8 @@ cd frontend && npm install && npm run dev   # http://localhost:5173
 POST /auth/register | /auth/login | /auth/logout     GET /auth/me
 GET  /api/wallet                  POST/GET /api/topups
 POST /api/topups/{id}/simulate-pay        (sandbox)
-POST /webhooks/payment-sandbox            (X-Sandbox-Secret)
+POST /webhooks/payment-sandbox            (X-Sandbox-Signature: sha256=<HMAC body>
+                                           atau X-Sandbox-Secret statis)
 GET  /api/templates               POST/GET /api/deployments
 POST /api/deployments/{id}/stop|start     DELETE /api/deployments/{id}
 GET  /api/deployments/{id}/logs
@@ -137,8 +138,10 @@ Alur UI juga diverifikasi end-to-end dengan Playwright (desktop 1440 + HP
 
 ## Batasan demo (sengaja, ditulis jujur)
 
-- Pembayaran sandbox: tidak ada uang asli; webhook memakai secret statis,
-  bukan HMAC+timestamp ala gateway produksi.
+- Pembayaran sandbox: tidak ada uang asli; webhook sudah memakai
+  HMAC-SHA256 atas body mentah (secret statis lama masih diterima untuk
+  kompatibilitas), tapi belum ada timestamp anti-replay ala gateway
+  produksi — replay aman karena kreditnya idempoten.
 - Mode `simulated`: container tidak benar-benar jalan — status, URL
   `*.demo.local`, dan log dilabeli simulasi. Mode `docker` menjalankan
   container asli dari allowlist template dengan limit CPU/RAM, tanpa

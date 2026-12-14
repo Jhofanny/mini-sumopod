@@ -13,11 +13,15 @@ package main
 // punya UNIQUE(kind, ref), jadi replay tidak pernah double-credit.
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -274,20 +278,56 @@ type webhookRequest struct {
 	Status    string `json:"status"`
 }
 
+// verifySandboxSignature memeriksa header
+// X-Sandbox-Signature: sha256=<hex HMAC-SHA256(body mentah, secret)>
+// ala payment gateway produksi. Perbandingan constant-time.
+func verifySandboxSignature(secret string, body []byte, header string) bool {
+	sig := strings.TrimSpace(header)
+	sig = strings.TrimPrefix(sig, "sha256=")
+	got, err := hex.DecodeString(sig)
+	if err != nil || len(got) != sha256.Size {
+		return false
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(body)
+	return hmac.Equal(got, mac.Sum(nil))
+}
+
 // handlePaymentWebhook: webhook sandbox ala payment gateway.
-// Dilindungi header X-Sandbox-Secret == SANDBOX_WEBHOOK_SECRET.
+// Dua cara autentikasi (secret yang sama, SANDBOX_WEBHOOK_SECRET):
+//  1. X-Sandbox-Signature: sha256=<HMAC-SHA256 body> (disarankan)
+//  2. header secret statis lama (kompatibilitas)
+//
+// Bila header tanda tangan dikirim, ia WAJIB valid — tanda tangan
+// salah ditolak walau secret statisnya benar.
 func (s *server) handlePaymentWebhook(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.webhookSecret == "" {
 		writeErr(w, http.StatusServiceUnavailable, "webhook sandbox belum dikonfigurasi")
 		return
 	}
-	got := r.Header.Get("X-Sandbox-Secret")
-	if subtle.ConstantTimeCompare([]byte(got), []byte(s.cfg.webhookSecret)) != 1 {
-		writeErr(w, http.StatusUnauthorized, "secret tidak valid")
+	// Body mentah dibaca dulu: HMAC dihitung atas byte persis yang
+	// dikirim pengirim, bukan hasil marshal ulang JSON.
+	r.Body = http.MaxBytesReader(w, r.Body, bodyLimit)
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "body tidak bisa dibaca")
 		return
 	}
+	if sig := r.Header.Get("X-Sandbox-Signature"); sig != "" {
+		if !verifySandboxSignature(s.cfg.webhookSecret, raw, sig) {
+			writeErr(w, http.StatusUnauthorized, "tanda tangan webhook tidak valid")
+			return
+		}
+	} else {
+		got := r.Header.Get("X-Sandbox-Secret")
+		if subtle.ConstantTimeCompare([]byte(got), []byte(s.cfg.webhookSecret)) != 1 {
+			writeErr(w, http.StatusUnauthorized, "secret tidak valid")
+			return
+		}
+	}
 	var req webhookRequest
-	if !decodeJSON(w, r, bodyLimit, &req) {
+	if err := json.Unmarshal(raw, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "body bukan JSON yang valid")
 		return
 	}
 	if strings.TrimSpace(req.Reference) == "" || req.Status != "paid" {
