@@ -181,7 +181,7 @@ function LedgerTable({ rows }) {
           {rows.map((r) => (
             <tr key={r.id}>
               <td style={{ whiteSpace: 'nowrap' }}>{fmtDate(r.created_at)}</td>
-              <td>{ledgerLabel(r.kind)}{r.ref ? <div className="small muted mono">{r.ref}</div> : null}</td>
+              <td>{ledgerLabel(r.kind)}{r.ref ? <div className="small muted mono" title={r.ref}>{String(r.ref).length>28?String(r.ref).slice(0,28)+'…':r.ref}</div> : null}</td>
               <td className={`num ${Number(r.delta) >= 0 ? 'pos' : 'neg'}`}>
                 {Number(r.delta) >= 0 ? '+' : '−'}{rupiah(Math.abs(Number(r.delta || 0)))}
               </td>
