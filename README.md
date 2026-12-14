@@ -105,6 +105,12 @@ POST /v1/chat/completions         (Bearer sk-mini-…, OpenAI-compatible)
 GET  /api/ai/usage
 ```
 
+Streaming juga didukung ala OpenAI: kirim `"stream": true` untuk
+menerima chunk SSE `chat.completion.chunk` diakhiri `data: [DONE]`
+(tambah `"stream_options": {"include_usage": true}` untuk chunk usage
+terakhir). Kuota dipotong sekali sebelum stream dimulai; kuota habis
+tetap dijawab `402` JSON, bukan stream setengah jalan.
+
 Contoh memakai API key AI:
 
 ```bash

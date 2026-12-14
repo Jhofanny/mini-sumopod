@@ -6,10 +6,12 @@ package main
 // hanya tampil sekali saat dibuat.
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -341,9 +343,13 @@ func writeOpenAIError(w http.ResponseWriter, status int, msg, typ, code string) 
 }
 
 type chatRequest struct {
-	Model     string        `json:"model"`
-	Messages  []chatMessage `json:"messages"`
-	MaxTokens *int          `json:"max_tokens,omitempty"`
+	Model         string        `json:"model"`
+	Messages      []chatMessage `json:"messages"`
+	MaxTokens     *int          `json:"max_tokens,omitempty"`
+	Stream        bool          `json:"stream,omitempty"`
+	StreamOptions *struct {
+		IncludeUsage bool `json:"include_usage"`
+	} `json:"stream_options,omitempty"`
 }
 
 func (s *server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
@@ -447,10 +453,21 @@ func (s *server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	completionID := "chatcmpl-" + newReference("")[:24]
+	created := time.Now().Unix()
+	if req.Stream {
+		// Kuota SUDAH terpotong sekali di transaksi di atas, sebelum
+		// byte pertama dikirim — streaming tidak memotong lagi.
+		includeUsage := req.StreamOptions != nil && req.StreamOptions.IncludeUsage
+		writeChatStream(r.Context(), w, completionID, created, req.Model,
+			content, int64(promptTokens), int64(completionTokens), total, includeUsage)
+		return
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
-		"id":      "chatcmpl-" + newReference("")[:24],
+		"id":      completionID,
 		"object":  "chat.completion",
-		"created": time.Now().Unix(),
+		"created": created,
 		"model":   req.Model,
 		"choices": []map[string]any{{
 			"index":         0,
@@ -463,4 +480,100 @@ func (s *server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			"total_tokens":      total,
 		},
 	})
+}
+
+// splitStreamChunks memecah jawaban jadi potongan kecil (per ~4 kata,
+// spasi dipertahankan) supaya klien menerima token bertahap ala
+// OpenAI. Gabungan semua potongan persis sama dengan teks asli.
+func splitStreamChunks(content string) []string {
+	words := strings.SplitAfter(content, " ")
+	chunks := []string{}
+	for i := 0; i < len(words); i += 4 {
+		end := i + 4
+		if end > len(words) {
+			end = len(words)
+		}
+		if piece := strings.Join(words[i:end], ""); piece != "" {
+			chunks = append(chunks, piece)
+		}
+	}
+	if len(chunks) == 0 {
+		chunks = []string{content}
+	}
+	return chunks
+}
+
+// writeChatStream menulis SSE format OpenAI: chunk
+// chat.completion.chunk per potongan, chunk finish_reason=stop,
+// chunk usage opsional (stream_options.include_usage), lalu [DONE].
+func writeChatStream(ctx context.Context, w http.ResponseWriter, id string,
+	created int64, model, content string, promptTokens, completionTokens,
+	total int64, includeUsage bool) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeOpenAIError(w, http.StatusInternalServerError,
+			"streaming tidak didukung server", "server_error", "internal")
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-cache")
+	h.Set("Connection", "keep-alive")
+	h.Set("X-Accel-Buffering", "no") // jangan ditahan reverse proxy
+	w.WriteHeader(http.StatusOK)
+
+	send := func(payload any) bool {
+		b, err := json.Marshal(payload)
+		if err != nil {
+			return false
+		}
+		if _, err := fmt.Fprintf(w, "data: %s\n\n", b); err != nil {
+			return false
+		}
+		flusher.Flush()
+		return true
+	}
+	chunk := func(delta map[string]any, finish any) map[string]any {
+		return map[string]any{
+			"id": id, "object": "chat.completion.chunk",
+			"created": created, "model": model,
+			"choices": []map[string]any{{
+				"index": 0, "delta": delta, "finish_reason": finish,
+			}},
+		}
+	}
+	for i, piece := range splitStreamChunks(content) {
+		delta := map[string]any{"content": piece}
+		if i == 0 {
+			delta["role"] = "assistant"
+		}
+		if !send(chunk(delta, nil)) {
+			return
+		}
+		// Jeda kecil supaya aliran token terasa; berhenti bila klien pergi.
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(12 * time.Millisecond):
+		}
+	}
+	if !send(chunk(map[string]any{}, "stop")) {
+		return
+	}
+	if includeUsage {
+		if !send(map[string]any{
+			"id": id, "object": "chat.completion.chunk",
+			"created": created, "model": model,
+			"choices": []any{},
+			"usage": map[string]int64{
+				"prompt_tokens":     promptTokens,
+				"completion_tokens": completionTokens,
+				"total_tokens":      total,
+			},
+		}) {
+			return
+		}
+	}
+	_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	flusher.Flush()
 }

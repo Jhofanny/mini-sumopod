@@ -147,3 +147,20 @@ func balanceOf(t *testing.T, s *server, userID int64) int64 {
 var _ = fmt.Sprintf
 var _ = strings.TrimSpace
 var _ = time.Now
+
+// doReqRaw seperti doReqHeaders tapi mengembalikan header + body mentah
+// (untuk respons SSE / non-JSON).
+func doReqRaw(t *testing.T, h http.Handler, method, path string, headers map[string]string, body any) (int, http.Header, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	if body != nil {
+		_ = json.NewEncoder(&buf).Encode(body)
+	}
+	req := httptest.NewRequest(method, path, &buf)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec.Code, rec.Header(), rec.Body.String()
+}

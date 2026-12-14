@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -149,5 +150,104 @@ func TestChatPotongKuotaHabis402KeyRevoke401(t *testing.T) {
 		map[string]string{"Authorization": "Bearer " + key}, chatBody)
 	if code != 401 {
 		t.Fatalf("key revoke harus 401, dapat %d", code)
+	}
+}
+
+// Streaming SSE: format chunk OpenAI + [DONE], kuota terpotong
+// tepat sekali sebesar usage, dan kuota habis tetap 402 JSON
+// (bukan stream setengah jalan).
+func TestChatStreamingSSEKuotaSekali(t *testing.T) {
+	s, h := newTestServer(t)
+	u, tok := makeUser(t, s, "stream@test.id", 100000)
+	mid, tokens, _ := modelIDBySlug(t, s, "mini-chat-1")
+	_, _ = doReq(t, h, "POST", "/api/ai/purchase", tok, map[string]any{
+		"model_id": mid, "idempotency_key": "idem-stream-1"})
+	_, body := doReq(t, h, "POST", "/api/ai/keys", tok, map[string]any{"name": "stream-key"})
+	key := body["key"].(string)
+
+	streamBody := map[string]any{
+		"model":          "mini-chat-1",
+		"messages":       []map[string]string{{"role": "user", "content": "halo streaming"}},
+		"stream":         true,
+		"stream_options": map[string]any{"include_usage": true},
+	}
+	code, headers, raw := doReqRaw(t, h, "POST", "/v1/chat/completions",
+		map[string]string{"Authorization": "Bearer " + key}, streamBody)
+	if code != 200 {
+		t.Fatalf("stream harus 200, dapat %d: %s", code, raw)
+	}
+	if ct := headers.Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
+		t.Fatalf("Content-Type harus SSE, dapat %q", ct)
+	}
+	if !strings.HasSuffix(strings.TrimSpace(raw), "data: [DONE]") {
+		t.Fatalf("stream harus diakhiri [DONE]: %q", raw)
+	}
+	var joined strings.Builder
+	var usageTotal int64 = -1
+	chunks, sawStop, sawRole := 0, false, false
+	for _, line := range strings.Split(raw, "\n") {
+		if !strings.HasPrefix(line, "data: ") || line == "data: [DONE]" {
+			continue
+		}
+		var ev map[string]any
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &ev); err != nil {
+			t.Fatalf("chunk bukan JSON valid: %q", line)
+		}
+		if ev["object"] != "chat.completion.chunk" {
+			t.Fatalf("object chunk salah: %v", ev)
+		}
+		chunks++
+		if u, ok := ev["usage"].(map[string]any); ok {
+			usageTotal = int64(u["total_tokens"].(float64))
+		}
+		for _, c := range ev["choices"].([]any) {
+			choice := c.(map[string]any)
+			if choice["finish_reason"] == "stop" {
+				sawStop = true
+			}
+			delta := choice["delta"].(map[string]any)
+			if delta["role"] == "assistant" {
+				sawRole = true
+			}
+			if piece, ok := delta["content"].(string); ok {
+				joined.WriteString(piece)
+			}
+		}
+	}
+	if chunks < 3 || !sawStop || !sawRole {
+		t.Fatalf("chunk tidak lengkap: %d chunk stop=%v role=%v", chunks, sawStop, sawRole)
+	}
+	if !strings.Contains(joined.String(), "demo") {
+		t.Fatalf("gabungan chunk harus jawaban utuh: %q", joined.String())
+	}
+	if usageTotal <= 0 {
+		t.Fatalf("usage chunk harus ada (include_usage), total=%d", usageTotal)
+	}
+	// Kuota terpotong tepat sekali = usageTotal; usage tercatat 1x.
+	var avail, used int64
+	if err := s.db.QueryRow(
+		`SELECT available_tokens, used_tokens FROM ai_quotas WHERE user_id=$1 AND model_id=$2`,
+		u.ID, mid).Scan(&avail, &used); err != nil {
+		t.Fatal(err)
+	}
+	if avail != tokens-usageTotal || used != usageTotal {
+		t.Fatalf("kuota streaming salah: avail=%d used=%d tokens=%d usage=%d",
+			avail, used, tokens, usageTotal)
+	}
+	_, body = doReq(t, h, "GET", "/api/ai/usage", tok, nil)
+	if len(body["usage"].([]any)) != 1 {
+		t.Fatalf("usage harus tercatat tepat 1x: %v", body)
+	}
+	// Kuota habis + stream=true -> 402 JSON OpenAI-style, bukan SSE.
+	_, _ = s.db.Exec(`UPDATE ai_quotas SET available_tokens=1 WHERE user_id=$1 AND model_id=$2`, u.ID, mid)
+	code, headers, raw = doReqRaw(t, h, "POST", "/v1/chat/completions",
+		map[string]string{"Authorization": "Bearer " + key}, streamBody)
+	if code != 402 || strings.Contains(headers.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("kuota habis streaming harus 402 JSON, dapat %d %q", code, raw)
+	}
+	// Unit: gabungan potongan = teks asli.
+	orig := "satu dua  tiga empat lima enam tujuh"
+	if strings.Join(splitStreamChunks(orig), "") != orig {
+		t.Fatalf("splitStreamChunks mengubah teks")
 	}
 }
