@@ -37,6 +37,36 @@ type server struct {
 
 const sessionTTL = 24 * time.Hour
 
+// Cookie sesi httpOnly: JWT tidak lagi disimpan di localStorage
+// (yang bisa dibaca skrip apa pun di halaman bila ada XSS).
+// SameSite=Lax + header kustom X-Mini-Client untuk request mutasi
+// berbasis cookie = pertahanan CSRF berlapis.
+const sessionCookie = "mini_session"
+
+func setSessionCookie(w http.ResponseWriter, r *http.Request, token string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookie,
+		Value:    token,
+		Path:     "/",
+		MaxAge:   int(sessionTTL.Seconds()),
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
+	})
+}
+
+func clearSessionCookie(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookie,
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
+	})
+}
+
 type user struct {
 	ID        int64     `json:"id"`
 	Email     string    `json:"email"`
@@ -147,10 +177,21 @@ func (s *server) issueToken(ctx context.Context, u user) (string, error) {
 // alasan detail).
 func (s *server) authenticate(r *http.Request) (user, string, error) {
 	h := r.Header.Get("Authorization")
-	if !strings.HasPrefix(h, "Bearer ") {
+	var raw string
+	if strings.HasPrefix(h, "Bearer ") {
+		raw = strings.TrimPrefix(h, "Bearer ")
+	} else if c, err := r.Cookie(sessionCookie); err == nil && c.Value != "" {
+		// Auth berbasis cookie: request mutasi wajib membawa header
+		// kustom (tidak bisa dikirim form lintas situs) sebagai
+		// pertahanan CSRF di atas SameSite=Lax.
+		if r.Method != http.MethodGet && r.Method != http.MethodHead &&
+			r.Header.Get("X-Mini-Client") != "web" {
+			return user{}, "", errors.New("token tidak ada")
+		}
+		raw = c.Value
+	} else {
 		return user{}, "", errors.New("token tidak ada")
 	}
-	raw := strings.TrimPrefix(h, "Bearer ")
 	tok, err := jwt.Parse(raw, func(t *jwt.Token) (any, error) {
 		if t.Method != jwt.SigningMethodHS256 {
 			return nil, errors.New("metode tanda tangan tidak didukung")
@@ -270,9 +311,9 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "gagal membuat sesi")
 		return
 	}
+	setSessionCookie(w, r, token)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"token": token,
-		"user":  u,
+		"user": u,
 	})
 }
 
@@ -300,5 +341,6 @@ func (s *server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.rdb.Del(r.Context(), "session:"+jti).Err()
+	clearSessionCookie(w, r)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

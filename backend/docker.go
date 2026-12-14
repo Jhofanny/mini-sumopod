@@ -133,7 +133,8 @@ func dbVolumeName(deploymentID int64) string {
 // needsDatabase: template yang butuh container database pendamping.
 func needsDatabase(slug string) bool { return slug == "wordpress" }
 
-const mariadbImage = "mariadb:11"
+// Dipin ke digest persis (2026-12-14), bukan tag melayang.
+const mariadbImage = "mariadb@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24"
 
 // buildAppContainerBody: body POST /containers/create untuk container
 // aplikasi. env hanya diisi untuk WordPress (kredensial DB pendamping).

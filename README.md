@@ -68,12 +68,16 @@ deploy docker gagal `permission denied` saat membuka socket.
 Peringatan: akses Docker socket setara root host — hanya untuk host
 demo terisolasi, jangan pernah di host yang juga menjalankan layanan
 produksi lain. Container tenant berjalan di network bridge sendiri per
-deployment (tidak bisa saling menghubungi), tetapi tetap bisa mencapai
-gateway host dan internet: firewall host **wajib** memblokir trafik dari
-network container ke rentang privat + metadata cloud, mis. di chain
-`DOCKER-USER`: tolak tujuan `169.254.0.0/16`, `10.0.0.0/8`,
-`172.16.0.0/12`, dan `192.168.0.0/16` dari interface bridge container
-(sesuaikan dengan topologi host; uji dari dalam container tenant).
+deployment (tidak bisa saling menghubungi). Firewall host tersedia di
+`deploy/firewall-tenant.sh` (+ unit systemd
+`deploy/minisumopod-firewall.service`, dijalankan juga via cron tiap
+menit untuk network tenant baru): chain `DOCKER-USER` memblokir tujuan
+`169.254.0.0/16`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` dari
+bridge Docker, dan chain `INPUT` memblokir container mencapai IP host
+sendiri (jalur ini tidak melewati FORWARD). Pengecualian: koneksi
+balasan dan trafik intra-subnet satu network (frontend→backend,
+WordPress→MariaDB). Teruji dari container tenant 2026-12-14:
+metadata/privat/host terblokir, internet publik tetap jalan.
 
 Catatan template mode docker: semua container `CapDrop ALL` dengan
 capability minimal per template (WordPress dapat cap file/uid +
@@ -160,7 +164,7 @@ curl http://localhost:8080/v1/chat/completions \
 cd backend && go vet ./... && go test ./...
 ```
 
-25 tes (integrasi Postgres + Redis asli, database `sumopod_test`
+26 tes (integrasi Postgres + Redis asli, database `sumopod_test`
 dibuat otomatis, plus unit logika Docker): idempotency topup + replay
 tidak double-credit, webhook secret/HMAC/nominal, anti-IDOR, rate
 limit, deploy saldo kurang/stop/start/perpanjangan, URL publik
@@ -183,12 +187,14 @@ Alur UI juga diverifikasi end-to-end dengan Playwright (desktop 1440 + HP
   log berotasi, network sendiri per deployment, tanpa privileged/host
   mount; belum teruji di VM dev (Docker tidak bisa jalan di sana),
   perlu uji di host ber-Docker. Sisa risiko jujur: `docker.sock` setara
-  root host demo; image katalog memakai tag (belum pin digest); disk
-  container belum berkuota (hanya log yang dibatasi); password DB
-  WordPress terlihat lewat `docker inspect` oleh siapa pun yang punya
-  akses Docker host; token login di `localStorage` (dimigrasikan CSP,
-  cookie HttpOnly adalah langkah berikutnya); nama deployment belum
-  unik global antar user.
+  root host demo; disk container belum berkuota (hanya log yang
+  dibatasi); password DB WordPress terlihat lewat `docker inspect`
+  oleh siapa pun yang punya akses Docker host; nama deployment belum
+  unik global antar user. Image katalog + MariaDB sudah dipin ke
+  digest persis (migrasi 008, 2026-12-14) dan sesi login memakai
+  cookie `HttpOnly` + `SameSite=Lax` + header anti-CSRF
+  `X-Mini-Client` untuk mutasi (JWT tidak lagi di `localStorage`;
+  Bearer tetap diterima untuk klien API).
 - AI mock: jawaban demo deterministik, token dihitung perkiraan; provider
   asli tinggal mengimplementasikan interface di `backend/provider.go`.
 - WordPress (mode `docker`) berjalan dengan container MariaDB

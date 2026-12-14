@@ -1,0 +1,12 @@
+[Unit]
+Description=Firewall container tenant mini-SumoPod (DOCKER-USER)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/sumopod-mini/deploy/firewall-tenant.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

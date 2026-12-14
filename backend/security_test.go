@@ -341,3 +341,35 @@ func TestValidasiImageDanBodyContainer(t *testing.T) {
 		t.Fatalf("ANSI harus dibuang: %q", got)
 	}
 }
+
+func TestCookieSesiHttpOnlyDanCSRF(t *testing.T) {
+	s, h := newTestServer(t)
+	u, tok := makeUser(t, s, "cookie@example.com", 0)
+	_ = u
+	// GET /auth/me hanya dengan cookie -> 200.
+	code, _ := doReqHeaders(t, h, "GET", "/auth/me",
+		map[string]string{"Cookie": sessionCookie + "=" + tok}, nil)
+	if code != 200 {
+		t.Fatalf("cookie GET /auth/me = %d, mau 200", code)
+	}
+	// POST mutasi hanya cookie tanpa header kustom -> 401 (CSRF).
+	code, _ = doReqHeaders(t, h, "POST", "/auth/logout",
+		map[string]string{"Cookie": sessionCookie + "=" + tok}, map[string]any{})
+	if code != 401 {
+		t.Fatalf("cookie POST tanpa X-Mini-Client = %d, mau 401", code)
+	}
+	// Dengan header kustom -> 200 dan cookie dibersihkan.
+	req := httptest.NewRequest("POST", "/auth/logout", strings.NewReader("{}"))
+	req.Header.Set("Cookie", sessionCookie+"="+tok)
+	req.Header.Set("X-Mini-Client", "web")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("cookie POST + header = %d, mau 200", rec.Code)
+	}
+	joined := strings.Join(rec.Header().Values("Set-Cookie"), ";")
+	if !strings.Contains(joined, sessionCookie+"=;") ||
+		!strings.Contains(joined, "HttpOnly") {
+		t.Fatalf("logout harus membersihkan cookie httpOnly: %q", joined)
+	}
+}

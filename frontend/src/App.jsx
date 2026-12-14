@@ -2,10 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 // mini-SumoPod — demo seleksi magang.
 // SPA tanpa router library: halaman dipilih dari state `view`.
-// Token JWT disimpan di localStorage, dikirim sebagai Authorization: Bearer.
+// Sesi memakai cookie httpOnly dari server (tidak bisa dibaca JS);
+// request mutasi membawa header X-Mini-Client sebagai anti-CSRF.
 // API key AI TIDAK disimpan permanen — hanya di memori selama halaman terbuka.
 
-const TOKEN_KEY = 'minisumopod_token'
 
 // Hanya http/https yang boleh jadi href (URL deployment dari API).
 const safeUrl = (u) => (typeof u === 'string' && /^https?:\/\//.test(u) ? u : null)
@@ -24,15 +24,16 @@ function errMessage(data, status) {
   return `Permintaan gagal (HTTP ${status}). Coba lagi ya.`
 }
 
-async function api(path, { method = 'GET', body, token, auth = true } = {}) {
-  const t = token !== undefined ? token : auth ? localStorage.getItem(TOKEN_KEY) : null
+async function api(path, { method = 'GET', body, token } = {}) {
   let res
   try {
     res = await fetch(path, {
       method,
+      credentials: 'same-origin',
       headers: {
         'Content-Type': 'application/json',
-        ...(t ? { Authorization: `Bearer ${t}` } : {}),
+        'X-Mini-Client': 'web',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     })
@@ -252,10 +253,9 @@ function Landing({ onAuth }) {
     setError(''); setBusy(true)
     try {
       if (isRegister) {
-        await api('/auth/register', { method: 'POST', body: { email, password }, auth: false })
+        await api('/auth/register', { method: 'POST', body: { email, password } })
       }
-      const data = await api('/auth/login', { method: 'POST', body: { email, password }, auth: false })
-      localStorage.setItem(TOKEN_KEY, data.token)
+      const data = await api('/auth/login', { method: 'POST', body: { email, password } })
       onAuth(data.user)
     } catch (err) {
       setError(err.message)
@@ -1348,8 +1348,6 @@ function App() {
 
   // Cek sesi tersimpan saat halaman dibuka.
   useEffect(() => {
-    const token = localStorage.getItem(TOKEN_KEY)
-    if (!token) { setChecking(false); return }
     api('/auth/me')
       .then((data) => {
         const u = data.user || data
@@ -1357,7 +1355,7 @@ function App() {
         if (typeof u.balance === 'number') setBalance(u.balance)
         refreshBalance()
       })
-      .catch(() => localStorage.removeItem(TOKEN_KEY))
+      .catch(() => {})
       .finally(() => setChecking(false))
   }, [refreshBalance])
 
@@ -1370,7 +1368,6 @@ function App() {
 
   async function logout() {
     try { await api('/auth/logout', { method: 'POST', body: {} }) } catch { /* tetap keluar */ }
-    localStorage.removeItem(TOKEN_KEY)
     setUser(null); setBalance(null); setView('dashboard')
   }
 
