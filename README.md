@@ -22,8 +22,12 @@ SumoPod asli: **Go + React (Vite) + Postgres + Redis**.
 
 Keamanan: otorisasi kepemilikan semua resource (anti-IDOR, 404 untuk milik
 orang lain), debit saldo selalu atomik bersyarat dalam transaksi Postgres,
-ledger `UNIQUE(kind, ref)`, rate limit Redis, batas ukuran body, rahasia
-hanya dari environment.
+ledger `UNIQUE(kind, ref)`, rate limit Redis (per IP asli di belakang
+proxy tepercaya + per akun), batas ukuran body, field JSON tak dikenal
+ditolak, header keamanan + CSP, rahasia hanya dari environment (secret
+pendek/placeholder ditolak saat start). Deploy yang gagal sebelum jalan
+di-refund penuh, container crash di-refund pro-rata sisa periode; kuota
+AI direservasi atomik sebelum provider dipanggil.
 
 ## Arsitektur
 
@@ -57,7 +61,14 @@ host supaya boleh membuka socket — cek dengan `getent group docker`
 (di satu VPS contoh gid-nya 998; host lain bisa berbeda). Tanpa itu
 deploy docker gagal `permission denied` saat membuka socket.
 Peringatan: akses Docker socket setara root host — hanya untuk host
-demo terisolasi.
+demo terisolasi, jangan pernah di host yang juga menjalankan layanan
+produksi lain. Container tenant berjalan di network bridge sendiri per
+deployment (tidak bisa saling menghubungi), tetapi tetap bisa mencapai
+gateway host dan internet: firewall host **wajib** memblokir trafik dari
+network container ke rentang privat + metadata cloud, mis. di chain
+`DOCKER-USER`: tolak tujuan `169.254.0.0/16`, `10.0.0.0/8`,
+`172.16.0.0/12`, dan `192.168.0.0/16` dari interface bridge container
+(sesuaikan dengan topologi host; uji dari dalam container tenant).
 
 Catatan template mode docker: semua container `CapDrop ALL` dengan
 capability minimal per template (WordPress dapat cap file/uid +
@@ -95,9 +106,11 @@ cd frontend && npm install && npm run dev   # http://localhost:5173
 |---|---|---|
 | `DATABASE_URL` | — (wajib) | Koneksi Postgres |
 | `REDIS_ADDR` | `localhost:6379` | Alamat Redis |
+| `REDIS_PASSWORD` | — | Password Redis (compose: wajib, Redis `requirepass`) |
+| `TRUST_PROXY` | `false` | `true` hanya bila backend hanya dijangkau lewat reverse proxy sendiri yang menimpa `X-Real-IP`/`X-Forwarded-For` (compose mengaturnya) |
 | `JWT_SECRET` | — (wajib) | Secret tanda tangan JWT |
 | `SANDBOX_MODE` | `true` | Izinkan tombol simulasi bayar topup |
-| `SANDBOX_WEBHOOK_SECRET` | — | Secret header webhook pembayaran sandbox |
+| `SANDBOX_WEBHOOK_SECRET` | — | Kunci HMAC webhook sandbox (acak ≥32 karakter) |
 | `DEPLOY_BACKEND` | `simulated` | `simulated` atau `docker` |
 | `DEPLOY_PUBLIC_HOST` | — (kosong) | Host publik deployment docker, mis. IP VPS. Terisi: container bind `0.0.0.0` port acak, URL `http://<host>:<port>`. Kosong: bind `127.0.0.1`, URL `http://localhost:<port>` |
 | `BILLING_PERIOD_SECONDS` | `3600` | Periode tagihan deployment (harga per jam) |
@@ -109,8 +122,8 @@ cd frontend && npm install && npm run dev   # http://localhost:5173
 POST /auth/register | /auth/login | /auth/logout     GET /auth/me
 GET  /api/wallet                  POST/GET /api/topups
 POST /api/topups/{id}/simulate-pay        (sandbox)
-POST /webhooks/payment-sandbox            (X-Sandbox-Signature: sha256=<HMAC body>
-                                           atau X-Sandbox-Secret statis)
+POST /webhooks/payment-sandbox            (X-Sandbox-Timestamp + X-Sandbox-Signature:
+                                           sha256=<HMAC "<timestamp>.<body>">)
 GET  /api/templates               POST/GET /api/deployments
 POST /api/deployments/{id}/stop|start     DELETE /api/deployments/{id}
 GET  /api/deployments/{id}/logs
@@ -123,8 +136,9 @@ GET  /api/ai/usage
 Streaming juga didukung ala OpenAI: kirim `"stream": true` untuk
 menerima chunk SSE `chat.completion.chunk` diakhiri `data: [DONE]`
 (tambah `"stream_options": {"include_usage": true}` untuk chunk usage
-terakhir). Kuota dipotong sekali sebelum stream dimulai; kuota habis
-tetap dijawab `402` JSON, bukan stream setengah jalan.
+terakhir). Kuota direservasi (perkiraan prompt + `max_tokens`, default
+1024) sebelum provider dipanggil lalu disesuaikan ke pemakaian aktual;
+kuota kurang dijawab `402` JSON tanpa memanggil provider.
 
 Contoh memakai API key AI:
 
@@ -141,7 +155,7 @@ curl http://localhost:8080/v1/chat/completions \
 cd backend && go vet ./... && go test ./...
 ```
 
-17 tes (integrasi Postgres + Redis asli, database `sumopod_test`
+25 tes (integrasi Postgres + Redis asli, database `sumopod_test`
 dibuat otomatis, plus unit logika Docker): idempotency topup + replay
 tidak double-credit, webhook secret/HMAC/nominal, anti-IDOR, rate
 limit, deploy saldo kurang/stop/start/perpanjangan, URL publik
@@ -155,15 +169,21 @@ Alur UI juga diverifikasi end-to-end dengan Playwright (desktop 1440 + HP
 
 ## Batasan demo (sengaja, ditulis jujur)
 
-- Pembayaran sandbox: tidak ada uang asli; webhook sudah memakai
-  HMAC-SHA256 atas body mentah (secret statis lama masih diterima untuk
-  kompatibilitas), tapi belum ada timestamp anti-replay ala gateway
-  produksi — replay aman karena kreditnya idempoten.
+- Pembayaran sandbox: tidak ada uang asli; webhook memakai HMAC-SHA256
+  atas `"<timestamp>.<body mentah>"` dengan jendela 5 menit (secret
+  statis ditolak), dan kreditnya idempoten terhadap replay.
 - Mode `simulated`: container tidak benar-benar jalan — status, URL
   `*.demo.local`, dan log dilabeli simulasi. Mode `docker` menjalankan
-  container asli dari allowlist template dengan limit CPU/RAM, tanpa
-  privileged/host mount; belum teruji di VM dev (Docker tidak bisa jalan
-  di sana), perlu uji di host ber-Docker.
+  container asli dari allowlist template dengan limit CPU/RAM/swap/pids,
+  log berotasi, network sendiri per deployment, tanpa privileged/host
+  mount; belum teruji di VM dev (Docker tidak bisa jalan di sana),
+  perlu uji di host ber-Docker. Sisa risiko jujur: `docker.sock` setara
+  root host demo; image katalog memakai tag (belum pin digest); disk
+  container belum berkuota (hanya log yang dibatasi); password DB
+  WordPress terlihat lewat `docker inspect` oleh siapa pun yang punya
+  akses Docker host; token login di `localStorage` (dimigrasikan CSP,
+  cookie HttpOnly adalah langkah berikutnya); nama deployment belum
+  unik global antar user.
 - AI mock: jawaban demo deterministik, token dihitung perkiraan; provider
   asli tinggal mengimplementasikan interface di `backend/provider.go`.
 - WordPress (mode `docker`) berjalan dengan container MariaDB

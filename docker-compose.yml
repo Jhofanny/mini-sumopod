@@ -3,8 +3,6 @@
 # Catatan: di VM dev Muse, Docker tidak bisa jalan; Postgres+Redis
 # native dipakai sebagai gantinya (lihat README). Compose ini untuk
 # mesin/VPS yang Dockernya normal.
-version: "3.8"
-
 services:
   postgres:
     image: postgres:16-alpine
@@ -12,8 +10,10 @@ services:
       POSTGRES_USER: sumopod
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: sumopod
+    # Hanya loopback host: container tenant & internet tidak boleh
+    # mencapai Postgres/Redis/backend langsung.
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -25,8 +25,9 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
-    command: ["redis-server", "--appendonly", "yes"]
+      - "127.0.0.1:6379:6379"
+    # Redis wajib password (sesi login + rate limit ada di sini).
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?isi REDIS_PASSWORD di .env}"]
     volumes:
       - redisdata:/data
     healthcheck:
@@ -40,6 +41,10 @@ services:
     environment:
       DATABASE_URL: postgres://sumopod:${POSTGRES_PASSWORD}@postgres:5432/sumopod?sslmode=disable
       REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?isi REDIS_PASSWORD di .env}
+      # Backend hanya dijangkau lewat nginx frontend (+ loopback host),
+      # jadi header IP dari proxy boleh dipercaya untuk rate limit.
+      TRUST_PROXY: "true"
       JWT_SECRET: ${JWT_SECRET}
       PORT: "8080"
       SANDBOX_MODE: ${SANDBOX_MODE:-true}
@@ -49,7 +54,7 @@ services:
       BILLING_PERIOD_SECONDS: ${BILLING_PERIOD_SECONDS:-3600}
       AI_PROVIDER: ${AI_PROVIDER:-mock}
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     depends_on:
       postgres:
         condition: service_healthy

@@ -24,6 +24,7 @@ const (
 func decodeJSON(w http.ResponseWriter, r *http.Request, limit int64, v any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields() // field selundupan (mis. harga dari client) ditolak, bukan diabaikan diam-diam
 	if err := dec.Decode(v); err != nil {
 		writeErr(w, http.StatusBadRequest, "body bukan JSON yang valid")
 		return false
@@ -46,12 +47,47 @@ func (s *server) requireAuth(w http.ResponseWriter, r *http.Request) (user, bool
 	return u, true
 }
 
-func clientIP(r *http.Request) string {
+// clientIP: IP klien untuk rate limit. Default hanya RemoteAddr —
+// header X-Forwarded-For dari klien TIDAK dipercaya (mudah dipalsukan
+// untuk mengakali rate limit). Bila TRUST_PROXY=true (backend hanya
+// bisa dijangkau lewat reverse proxy sendiri yang menimpa header ini,
+// mis. nginx frontend di compose), IP asli dibaca dari X-Real-IP /
+// entri pertama X-Forwarded-For; tanpa itu semua user terlihat satu
+// IP proxy dan rate limit jadi global (satu penyerang mengunci semua).
+func (s *server) clientIP(r *http.Request) string {
+	if s.cfg.trustProxy {
+		for _, h := range []string{r.Header.Get("X-Real-IP"),
+			strings.Split(r.Header.Get("X-Forwarded-For"), ",")[0]} {
+			if ip := net.ParseIP(strings.TrimSpace(h)); ip != nil {
+				return ip.String()
+			}
+		}
+	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+// securityHeaders: header keamanan untuk semua respons API. CSP
+// 'none' karena API hanya mengembalikan JSON/SSE, tidak pernah HTML;
+// no-store supaya token login & API key tidak tersimpan di cache
+// browser/proxy; HSTS hanya bila request memang lewat HTTPS.
+func securityHeaders(trustProxy bool, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+		h.Set("Cache-Control", "no-store")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		if r.TLS != nil || (trustProxy && r.Header.Get("X-Forwarded-Proto") == "https") {
+			h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // rateLimitScript: fixed-window counter atomik di Redis.
@@ -61,8 +97,9 @@ if n == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
 return n`
 
 // allowRate mengembalikan false bila kuota window terlampaui.
-// Redis error -> fail-open (sesi auth sendiri sudah bergantung Redis,
-// jadi Redis mati toh membuat request terautentikasi gagal).
+// Redis error -> fail-CLOSED: rate limit yang diam-diam mati saat
+// Redis bermasalah membuka brute-force login/register/webhook.
+// (rdb nil hanya di tes unit murni.)
 func (s *server) allowRate(ctx context.Context, key string, limit int, window time.Duration) bool {
 	if s.rdb == nil || limit <= 0 {
 		return true
@@ -70,7 +107,7 @@ func (s *server) allowRate(ctx context.Context, key string, limit int, window ti
 	n, err := s.rdb.Eval(ctx, rateLimitScript, []string{"ratelimit:" + key},
 		int(window.Seconds())).Int64()
 	if err != nil {
-		return true
+		return false
 	}
 	return n <= int64(limit)
 }
@@ -91,8 +128,17 @@ func parseID(r *http.Request) (int64, bool) {
 }
 
 func validIdempotencyKey(k string) bool {
-	k = strings.TrimSpace(k)
-	return len(k) >= 8 && len(k) <= 128
+	if len(k) < 8 || len(k) > 128 {
+		return false
+	}
+	for _, c := range k {
+		ok := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' ||
+			c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.' || c == ':'
+		if !ok {
+			return false
+		}
+	}
+	return true
 }
 
 var errInsufficient = errors.New("saldo tidak cukup")

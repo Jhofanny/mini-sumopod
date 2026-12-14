@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -66,6 +67,9 @@ func (s *server) handlePurchaseAI(w http.ResponseWriter, r *http.Request) {
 	}
 	var req purchaseRequest
 	if !decodeJSON(w, r, bodyLimit, &req) {
+		return
+	}
+	if s.rateLimited(w, r, "ai-purchase:"+strconv.FormatInt(u.ID, 10), 30) {
 		return
 	}
 	if !validIdempotencyKey(req.IdempotencyKey) {
@@ -222,9 +226,25 @@ func (s *server) handleCreateAIKey(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, bodyLimit, &req) {
 		return
 	}
+	if s.rateLimited(w, r, "ai-key:"+strconv.FormatInt(u.ID, 10), 30) {
+		return
+	}
 	req.Name = strings.TrimSpace(req.Name)
-	if req.Name == "" || len(req.Name) > 60 {
+	if req.Name == "" || len([]rune(req.Name)) > 60 {
 		writeErr(w, http.StatusBadRequest, "name wajib (maks 60 karakter)")
+		return
+	}
+	// Batas key aktif: tanpa ini rate limit per key bisa diakali
+	// dengan membuat key tanpa batas, dan tabel key bisa di-spam.
+	var activeKeys int
+	if err := s.db.QueryRow(
+		`SELECT count(*) FROM ai_keys WHERE user_id=$1 AND revoked=false`, u.ID).
+		Scan(&activeKeys); err != nil {
+		writeErr(w, http.StatusInternalServerError, "gagal membuat key")
+		return
+	}
+	if activeKeys >= 20 {
+		writeErr(w, http.StatusConflict, "batas 20 API key aktif tercapai; cabut key lama dulu")
 		return
 	}
 	b := make([]byte, 24)
@@ -360,6 +380,15 @@ func (s *server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rawKey := strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
+	if len(rawKey) > 200 {
+		writeOpenAIError(w, http.StatusUnauthorized, "API key tidak valid atau sudah dicabut", "invalid_request_error", "invalid_api_key")
+		return
+	}
+	if !s.allowRate(r.Context(), "chat-ip:"+s.clientIP(r), 300, time.Minute) {
+		w.Header().Set("Retry-After", "60")
+		writeOpenAIError(w, http.StatusTooManyRequests, "terlalu banyak permintaan", "rate_limit_error", "rate_limit_exceeded")
+		return
+	}
 	var keyID, userID int64
 	err := s.db.QueryRow(
 		`SELECT id, user_id FROM ai_keys WHERE key_hash=$1 AND revoked=false`,
@@ -377,6 +406,10 @@ func (s *server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, chatBodyLimit)
 	if err := decodeJSONBody(r, &req); err != nil {
 		writeOpenAIError(w, http.StatusBadRequest, "body bukan JSON yang valid", "invalid_request_error", "invalid_json")
+		return
+	}
+	if len(req.Model) == 0 || len(req.Model) > 100 {
+		writeOpenAIError(w, http.StatusBadRequest, "model wajib (maks 100 karakter)", "invalid_request_error", "invalid_model")
 		return
 	}
 	if len(req.Messages) == 0 || len(req.Messages) > 50 {
@@ -400,7 +433,7 @@ func (s *server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	var modelID int64
 	err = s.db.QueryRow(`SELECT id FROM ai_models WHERE slug=$1`, req.Model).Scan(&modelID)
 	if errors.Is(err, sql.ErrNoRows) {
-		writeOpenAIError(w, http.StatusNotFound, "model tidak ditemukan: "+req.Model, "invalid_request_error", "model_not_found")
+		writeOpenAIError(w, http.StatusNotFound, "model tidak ditemukan", "invalid_request_error", "model_not_found")
 		return
 	}
 	if err != nil {
@@ -408,48 +441,98 @@ func (s *server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	provider := s.provider
-	if provider == nil {
-		provider = mockProvider{}
+	// Reservasi kuota SEBELUM provider dipanggil: perkiraan prompt +
+	// batas output (max_tokens, default 1024). Sebelumnya provider
+	// dipanggil dulu baru kuota dicek — user kuota habis / request
+	// paralel tetap membakar biaya provider asli. Reservasi atomik
+	// bersyarat: paralel tidak pernah melebihi kuota.
+	maxCompletion := 1024
+	if req.MaxTokens != nil {
+		maxCompletion = *req.MaxTokens
 	}
-	content, promptTokens, completionTokens, err := provider.Complete(r.Context(), req.Model, req.Messages)
-	if err != nil {
-		writeOpenAIError(w, http.StatusBadGateway, "provider AI gagal", "server_error", "provider_error")
-		return
+	promptEstimate := 0
+	for _, m := range req.Messages {
+		promptEstimate += approxTokens(m.Content)
 	}
-	total := int64(promptTokens + completionTokens)
-
-	// Potong kuota atomik + catat usage dalam satu transaksi.
-	tx, err := s.db.Begin()
-	if err != nil {
-		writeOpenAIError(w, http.StatusInternalServerError, "gagal memproses kuota", "server_error", "internal")
-		return
-	}
-	defer tx.Rollback()
-	res, err := tx.Exec(
+	reserve := int64(promptEstimate + maxCompletion)
+	res, err := s.db.Exec(
 		`UPDATE ai_quotas SET available_tokens = available_tokens - $1,
 			used_tokens = used_tokens + $1
 		 WHERE user_id=$2 AND model_id=$3 AND available_tokens >= $1`,
-		total, userID, modelID)
+		reserve, userID, modelID)
 	if err != nil {
 		writeOpenAIError(w, http.StatusInternalServerError, "gagal memproses kuota", "server_error", "internal")
 		return
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		writeOpenAIError(w, http.StatusPaymentRequired,
-			"kuota token habis untuk model ini; beli paket kuota dulu",
+			"kuota token tidak cukup untuk permintaan ini; beli paket kuota atau kecilkan max_tokens",
 			"insufficient_quota", "insufficient_quota")
 		return
 	}
-	if _, err := tx.Exec(
-		`INSERT INTO ai_usage (user_id, model_id, prompt_tokens, completion_tokens, total_tokens)
-		 VALUES ($1, $2, $3, $4, $5)`,
-		userID, modelID, promptTokens, completionTokens, total); err != nil {
-		writeOpenAIError(w, http.StatusInternalServerError, "gagal mencatat usage", "server_error", "internal")
+	var promptTokens, completionTokens int
+	// settle menyesuaikan reservasi ke pemakaian aktual + mencatat
+	// usage dalam satu transaksi. delta>0 = kembalikan kelebihan
+	// reservasi; delta<0 = debit tambahan (bersyarat).
+	settle := func(total int64, record bool) bool {
+		tx, err := s.db.Begin()
+		if err != nil {
+			return false
+		}
+		defer tx.Rollback()
+		delta := reserve - total
+		if delta > 0 {
+			if _, err := tx.Exec(
+				`UPDATE ai_quotas SET available_tokens = available_tokens + $1,
+					used_tokens = used_tokens - $1
+				 WHERE user_id=$2 AND model_id=$3`, delta, userID, modelID); err != nil {
+				return false
+			}
+		} else if delta < 0 {
+			r, err := tx.Exec(
+				`UPDATE ai_quotas SET available_tokens = available_tokens + $1,
+					used_tokens = used_tokens - $1
+				 WHERE user_id=$2 AND model_id=$3 AND available_tokens >= $4`,
+				delta, userID, modelID, -delta)
+			if err != nil {
+				return false
+			}
+			if n, _ := r.RowsAffected(); n == 0 {
+				return false
+			}
+		}
+		if record {
+			if _, err := tx.Exec(
+				`INSERT INTO ai_usage (user_id, model_id, prompt_tokens, completion_tokens, total_tokens)
+				 VALUES ($1, $2, $3, $4, $5)`,
+				userID, modelID, promptTokens, completionTokens, total); err != nil {
+				return false
+			}
+		}
+		return tx.Commit() == nil
+	}
+
+	provider := s.provider
+	if provider == nil {
+		provider = mockProvider{}
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	var content string
+	content, promptTokens, completionTokens, err = provider.Complete(ctx, req.Model, req.Messages)
+	if err != nil {
+		_ = settle(0, false) // provider gagal: reservasi kembali utuh
+		writeOpenAIError(w, http.StatusBadGateway, "provider AI gagal", "server_error", "provider_error")
 		return
 	}
-	if err := tx.Commit(); err != nil {
-		writeOpenAIError(w, http.StatusInternalServerError, "gagal memproses kuota", "server_error", "internal")
+	total := int64(promptTokens + completionTokens)
+	if total < 0 || !settle(total, true) {
+		// Pemakaian aktual melebihi reservasi + sisa kuota: jawaban
+		// ditahan, reservasi dikembalikan, kuota tidak pernah negatif.
+		_ = settle(0, false)
+		writeOpenAIError(w, http.StatusPaymentRequired,
+			"kuota token tidak cukup untuk permintaan ini; beli paket kuota atau kecilkan max_tokens",
+			"insufficient_quota", "insufficient_quota")
 		return
 	}
 

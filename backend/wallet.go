@@ -6,8 +6,8 @@ package main
 //  1. POST /api/topups/{id}/simulate-pay (tombol simulasi, hanya
 //     bila SANDBOX_MODE=true)
 //  2. POST /webhooks/payment-sandbox (webhook ala payment gateway,
-//     dilindungi secret) — bentuknya meniru webhook asli supaya
-//     nanti tinggal diganti gateway beneran.
+//     HMAC-SHA256 + timestamp anti-replay) — bentuknya meniru
+//     webhook asli supaya nanti tinggal diganti gateway beneran.
 // Kredit selalu atomik + idempoten: status pending->paid hanya bisa
 // terjadi sekali (UPDATE ... WHERE status='pending') dan ledger
 // punya UNIQUE(kind, ref), jadi replay tidak pernah double-credit.
@@ -16,7 +16,6 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -184,7 +183,11 @@ func (s *server) handleListTopups(w http.ResponseWriter, r *http.Request) {
 var errNotFound = errors.New("tidak ditemukan")
 var errTopupExpired = errors.New("topup kedaluwarsa")
 
-func (s *server) creditTopup(where string, arg any, checkAmount *int64) (topup, error) {
+func (s *server) creditTopup(byReference bool, arg any, checkAmount *int64) (topup, error) {
+	where := "id = $1"
+	if byReference {
+		where = "reference = $1"
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return topup{}, err
@@ -242,6 +245,9 @@ func (s *server) handleSimulatePay(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "simulasi pembayaran nonaktif (bukan mode sandbox)")
 		return
 	}
+	if s.rateLimited(w, r, "simulate-pay:"+strconv.FormatInt(u.ID, 10), 30) {
+		return
+	}
 	id, ok := parseID(r)
 	if !ok {
 		writeErr(w, http.StatusNotFound, "topup tidak ditemukan")
@@ -254,7 +260,7 @@ func (s *server) handleSimulatePay(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "topup tidak ditemukan")
 		return
 	}
-	t, err := s.creditTopup("id = $1", id, nil)
+	t, err := s.creditTopup(false, id, nil)
 	if errors.Is(err, errTopupExpired) {
 		writeErr(w, http.StatusBadRequest, "topup sudah kedaluwarsa")
 		return
@@ -278,31 +284,48 @@ type webhookRequest struct {
 	Status    string `json:"status"`
 }
 
-// verifySandboxSignature memeriksa header
-// X-Sandbox-Signature: sha256=<hex HMAC-SHA256(body mentah, secret)>
-// ala payment gateway produksi. Perbandingan constant-time.
-func verifySandboxSignature(secret string, body []byte, header string) bool {
-	sig := strings.TrimSpace(header)
-	sig = strings.TrimPrefix(sig, "sha256=")
+// verifySandboxSignature memeriksa header ala gateway produksi:
+//
+//	X-Sandbox-Timestamp: <unix detik>
+//	X-Sandbox-Signature: sha256=<hex HMAC-SHA256(secret,
+//	                     "<timestamp>.<body mentah>")>
+//
+// Timestamp wajib segar (maks 5 menit) sehingga webhook yang
+// direkam tidak bisa di-replay belakangan; replay dalam jendela
+// itu tetap aman karena kreditnya idempoten. Perbandingan
+// constant-time lewat hmac.Equal. Secret statis TIDAK lagi
+// diterima: secret yang dikirim polos di header mudah bocor di
+// log proxy dan mengalahkan tujuan HMAC.
+const webhookMaxSkew = 5 * time.Minute
+
+func verifySandboxSignature(secret string, body []byte, tsHeader, sigHeader string, now time.Time) bool {
+	ts, err := strconv.ParseInt(strings.TrimSpace(tsHeader), 10, 64)
+	if err != nil {
+		return false
+	}
+	if skew := now.Unix() - ts; skew > int64(webhookMaxSkew.Seconds()) ||
+		skew < -int64(webhookMaxSkew.Seconds()) {
+		return false
+	}
+	sig := strings.TrimPrefix(strings.TrimSpace(sigHeader), "sha256=")
 	got, err := hex.DecodeString(sig)
 	if err != nil || len(got) != sha256.Size {
 		return false
 	}
 	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(strconv.FormatInt(ts, 10) + "."))
 	mac.Write(body)
 	return hmac.Equal(got, mac.Sum(nil))
 }
 
-// handlePaymentWebhook: webhook sandbox ala payment gateway.
-// Dua cara autentikasi (secret yang sama, SANDBOX_WEBHOOK_SECRET):
-//  1. X-Sandbox-Signature: sha256=<HMAC-SHA256 body> (disarankan)
-//  2. header secret statis lama (kompatibilitas)
-//
-// Bila header tanda tangan dikirim, ia WAJIB valid — tanda tangan
-// salah ditolak walau secret statisnya benar.
+// handlePaymentWebhook: webhook sandbox ala payment gateway,
+// diautentikasi HMAC + timestamp (lihat verifySandboxSignature).
 func (s *server) handlePaymentWebhook(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.webhookSecret == "" {
 		writeErr(w, http.StatusServiceUnavailable, "webhook sandbox belum dikonfigurasi")
+		return
+	}
+	if s.rateLimited(w, r, "webhook:"+s.clientIP(r), 60) {
 		return
 	}
 	// Body mentah dibaca dulu: HMAC dihitung atas byte persis yang
@@ -313,17 +336,11 @@ func (s *server) handlePaymentWebhook(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "body tidak bisa dibaca")
 		return
 	}
-	if sig := r.Header.Get("X-Sandbox-Signature"); sig != "" {
-		if !verifySandboxSignature(s.cfg.webhookSecret, raw, sig) {
-			writeErr(w, http.StatusUnauthorized, "tanda tangan webhook tidak valid")
-			return
-		}
-	} else {
-		got := r.Header.Get("X-Sandbox-Secret")
-		if subtle.ConstantTimeCompare([]byte(got), []byte(s.cfg.webhookSecret)) != 1 {
-			writeErr(w, http.StatusUnauthorized, "secret tidak valid")
-			return
-		}
+	if !verifySandboxSignature(s.cfg.webhookSecret, raw,
+		r.Header.Get("X-Sandbox-Timestamp"),
+		r.Header.Get("X-Sandbox-Signature"), time.Now()) {
+		writeErr(w, http.StatusUnauthorized, "tanda tangan webhook tidak valid")
+		return
 	}
 	var req webhookRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
@@ -334,7 +351,7 @@ func (s *server) handlePaymentWebhook(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "reference wajib dan status harus paid")
 		return
 	}
-	t, err := s.creditTopup("reference = $1", req.Reference, &req.Amount)
+	t, err := s.creditTopup(true, req.Reference, &req.Amount)
 	switch {
 	case errors.Is(err, errNotFound):
 		writeErr(w, http.StatusNotFound, "reference tidak ditemukan")

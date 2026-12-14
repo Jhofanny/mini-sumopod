@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -61,7 +62,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/ai/usage", s.handleAIUsage)
 	mux.HandleFunc("POST /v1/chat/completions", s.handleChatCompletions)
 
-	return mux
+	return securityHeaders(s.cfg.trustProxy, mux)
 }
 
 func main() {
@@ -71,12 +72,19 @@ func main() {
 	defer db.Close()
 	migrate(db)
 
-	rdb := redis.NewClient(&redis.Options{Addr: envOr("REDIS_ADDR", "localhost:6379")})
+	validateSecret("JWT_SECRET", mustEnv("JWT_SECRET"))
+	cfg := loadConfig()
+	if cfg.webhookSecret != "" {
+		validateSecret("SANDBOX_WEBHOOK_SECRET", cfg.webhookSecret)
+	}
+	rdb := redis.NewClient(&redis.Options{
+		Addr:     envOr("REDIS_ADDR", "localhost:6379"),
+		Password: os.Getenv("REDIS_PASSWORD"),
+	})
 	if err := rdb.Ping(context.Background()).Err(); err != nil {
 		log.Fatalf("ping redis: %v", err)
 	}
 
-	cfg := loadConfig()
 	srv := &server{
 		db: db, rdb: rdb, secret: []byte(mustEnv("JWT_SECRET")),
 		cfg: cfg, provider: newProvider(cfg.aiProvider),

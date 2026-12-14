@@ -7,6 +7,11 @@ package main
 // - limit CPU/memori, label minisumopod; port di 127.0.0.1 saja,
 //   kecuali DEPLOY_PUBLIC_HOST diisi -> bind 0.0.0.0 + URL publik
 // - nama container dari id deployment, bukan nama bebas user
+// - tiap deployment di network bridge sendiri (bukan default bridge
+//   bersama): container tenant lain tidak bisa saling menghubungi.
+//   Container tetap bisa mencapai gateway host & internet, jadi
+//   firewall host (DOCKER-USER) wajib memblokir rentang privat +
+//   metadata cloud — lihat README bagian keamanan.
 // - template WordPress dapat container MariaDB pendamping di network
 //   internal khusus deployment itu (tanpa port terekspos, volume
 //   sendiri, password acak) — lihat ensureWordPressDB.
@@ -21,6 +26,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -91,6 +99,33 @@ func dbContainerName(deploymentID int64) string {
 func deployNetworkName(deploymentID int64) string {
 	return fmt.Sprintf("minisumopod-%d-net", deploymentID)
 }
+func appNetworkName(deploymentID int64) string {
+	return fmt.Sprintf("minisumopod-%d-appnet", deploymentID)
+}
+
+// parseAppContainerName mengambil id deployment dari nama container
+// aplikasi "minisumopod-<id>" (bukan -db). Untuk reaper yatim.
+func parseAppContainerName(name string) (int64, bool) {
+	name = strings.TrimPrefix(name, "/")
+	rest, ok := strings.CutPrefix(name, "minisumopod-")
+	if !ok {
+		return 0, false
+	}
+	id, err := strconv.ParseInt(rest, 10, 64)
+	return id, err == nil && id > 0
+}
+
+// validImageRef: allowlist bentuk referensi image katalog. Menolak
+// karakter query/flag (& ? # spasi) yang bisa menyuntik parameter
+// ke Docker API pull, path traversal, dan registry berport bebas.
+var imageRefRe = regexp.MustCompile(
+	`^[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*` +
+		`(:[A-Za-z0-9][A-Za-z0-9._-]{0,127})?(@sha256:[a-f0-9]{64})?$`)
+
+func validImageRef(image string) bool {
+	return len(image) <= 255 && imageRefRe.MatchString(image) &&
+		!strings.Contains(image, "..")
+}
 func dbVolumeName(deploymentID int64) string {
 	return fmt.Sprintf("minisumopod-%d-dbdata", deploymentID)
 }
@@ -104,21 +139,35 @@ const mariadbImage = "mariadb:11"
 // aplikasi. env hanya diisi untuk WordPress (kredensial DB pendamping).
 func (s *server) buildAppContainerBody(deploymentID int64, slug, image string, containerPort int, env []string) map[string]any {
 	portKey := fmt.Sprintf("%d/tcp", containerPort)
+	memory := int64(512 << 20)
+	if slug == "wordpress" {
+		memory = 768 << 20
+	}
 	hostConfig := map[string]any{
 		"PortBindings": map[string]any{
 			portKey: []map[string]string{{"HostIp": s.deployBindIP(), "HostPort": ""}},
 		},
-		"Memory":      512 << 20,   // 512 MB
+		// Network sendiri per deployment, bukan default bridge bersama.
+		"NetworkMode": appNetworkName(deploymentID),
+		"Memory":      memory,
+		// MemorySwap = Memory: tanpa ini container dapat swap sebesar
+		// memorinya lagi (total 2x batas yang dijanjikan).
+		"MemorySwap":  memory,
 		"NanoCpus":    500_000_000, // 0.5 CPU
 		"CapDrop":     []string{"ALL"},
 		"SecurityOpt": []string{"no-new-privileges"},
 		"PidsLimit":   256,
+		// Log dibatasi rotasi supaya container tidak memenuhi disk host.
+		"LogConfig": map[string]any{
+			"Type":   "json-file",
+			"Config": map[string]string{"max-size": "10m", "max-file": "3"},
+		},
+		"Ulimits": []map[string]any{
+			{"Name": "nofile", "Soft": 1024, "Hard": 4096},
+		},
 	}
 	if caps := capAddFor(slug); len(caps) > 0 {
 		hostConfig["CapAdd"] = caps
-	}
-	if slug == "wordpress" {
-		hostConfig["Memory"] = 768 << 20
 	}
 	body := map[string]any{
 		"Image": image,
@@ -176,8 +225,13 @@ func buildDBContainerBody(deploymentID int64, password string) map[string]any {
 			"NetworkMode": deployNetworkName(deploymentID),
 			"Binds":       []string{dbVolumeName(deploymentID) + ":/var/lib/mysql"},
 			"Memory":      512 << 20,
+			"MemorySwap":  512 << 20,
 			"NanoCpus":    500_000_000,
-			"CapDrop":     []string{"ALL"},
+			"LogConfig": map[string]any{
+				"Type":   "json-file",
+				"Config": map[string]string{"max-size": "10m", "max-file": "3"},
+			},
+			"CapDrop": []string{"ALL"},
 			// Entrypoint MariaDB chown datadir + turun ke user mysql.
 			"CapAdd":      []string{"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID"},
 			"SecurityOpt": []string{"no-new-privileges"},
@@ -206,12 +260,6 @@ func randomPassword() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-func (s *server) containerIDOf(deploymentID int64) string {
-	var cid string
-	_ = s.db.QueryRow(`SELECT container_id FROM deployments WHERE id=$1`, deploymentID).Scan(&cid)
-	return cid
-}
-
 // dockerCreateStart membuat container bernama name lalu menjalankannya.
 // Container lama dengan nama sama dihapus dulu.
 func dockerCreateStart(name string, body map[string]any) (string, error) {
@@ -221,7 +269,7 @@ func dockerCreateStart(name string, body map[string]any) (string, error) {
 		return "", err
 	}
 	if code >= 300 {
-		return "", fmt.Errorf("docker create %s %d: %s", name, code, strings.TrimSpace(string(b)))
+		return "", fmt.Errorf("docker create %s %d", name, code)
 	}
 	var created struct {
 		ID string `json:"Id"`
@@ -229,12 +277,12 @@ func dockerCreateStart(name string, body map[string]any) (string, error) {
 	if err := json.Unmarshal(b, &created); err != nil || created.ID == "" {
 		return "", fmt.Errorf("docker create %s: respons tidak dikenal", name)
 	}
-	code, b, err = dockerDo("POST", "/containers/"+created.ID+"/start", nil)
+	code, _, err = dockerDo("POST", "/containers/"+created.ID+"/start", nil)
 	if err != nil {
 		return "", err
 	}
 	if code >= 300 && code != 304 { // 304 = sudah jalan
-		return "", fmt.Errorf("docker start %s %d: %s", name, code, strings.TrimSpace(string(b)))
+		return "", fmt.Errorf("docker start %s %d", name, code)
 	}
 	return created.ID, nil
 }
@@ -247,7 +295,7 @@ func dockerCreateStart(name string, body map[string]any) (string, error) {
 func (s *server) ensureWordPressDB(deploymentID int64) ([]string, error) {
 	netName := deployNetworkName(deploymentID)
 	// Network internal: tidak ada NAT keluar; hanya app + db di dalamnya.
-	code, b, err := dockerDo("POST", "/networks/create", map[string]any{
+	code, _, err := dockerDo("POST", "/networks/create", map[string]any{
 		"Name": netName, "Driver": "bridge", "Internal": true,
 		"Labels": map[string]string{
 			"minisumopod":            "true",
@@ -258,10 +306,10 @@ func (s *server) ensureWordPressDB(deploymentID int64) ([]string, error) {
 		return nil, err
 	}
 	if code >= 300 && code != 409 { // 409 = network sudah ada
-		return nil, fmt.Errorf("docker network create %d: %s", code, strings.TrimSpace(string(b)))
+		return nil, fmt.Errorf("docker network create %d", code)
 	}
 	// Volume data MariaDB (create yang sudah ada = sukses di Docker API).
-	code, b, err = dockerDo("POST", "/volumes/create", map[string]any{
+	code, _, err = dockerDo("POST", "/volumes/create", map[string]any{
 		"Name": dbVolumeName(deploymentID),
 		"Labels": map[string]string{
 			"minisumopod":            "true",
@@ -272,7 +320,7 @@ func (s *server) ensureWordPressDB(deploymentID int64) ([]string, error) {
 		return nil, err
 	}
 	if code >= 300 {
-		return nil, fmt.Errorf("docker volume create %d: %s", code, strings.TrimSpace(string(b)))
+		return nil, fmt.Errorf("docker volume create %d", code)
 	}
 
 	dbName := dbContainerName(deploymentID)
@@ -288,10 +336,10 @@ func (s *server) ensureWordPressDB(deploymentID int64) ([]string, error) {
 			password = envValue(inspect.Config.Env, "MARIADB_PASSWORD")
 		}
 		if password != "" {
-			if code, b, err := dockerDo("POST", "/containers/"+dbName+"/start", nil); err != nil {
+			if code, _, err := dockerDo("POST", "/containers/"+dbName+"/start", nil); err != nil {
 				return nil, err
 			} else if code >= 300 && code != 304 {
-				return nil, fmt.Errorf("docker start db %d: %s", code, strings.TrimSpace(string(b)))
+				return nil, fmt.Errorf("docker start db %d", code)
 			}
 		}
 	}
@@ -304,7 +352,7 @@ func (s *server) ensureWordPressDB(deploymentID int64) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		_, _, _ = dockerDo("POST", "/images/create?fromImage="+mariadbImage, nil)
+		_, _, _ = dockerDo("POST", "/images/create?fromImage="+url.QueryEscape(mariadbImage), nil)
 		if _, err := dockerCreateStart(dbName, buildDBContainerBody(deploymentID, password)); err != nil {
 			return nil, err
 		}
@@ -319,9 +367,43 @@ func (s *server) ensureWordPressDB(deploymentID int64) ([]string, error) {
 
 // dockerRun membuat + menjalankan container aplikasi (plus pendamping
 // database untuk WordPress); mengembalikan id + host port.
+// ensureAppNetwork membuat bridge khusus deployment ini dengan
+// inter-container communication mati. Port publik tetap diteruskan
+// Docker dari network ini; yang dicegah adalah tenant saling
+// menghubungi lewat default bridge bersama.
+func ensureAppNetwork(deploymentID int64) error {
+	code, _, err := dockerDo("POST", "/networks/create", map[string]any{
+		"Name":   appNetworkName(deploymentID),
+		"Driver": "bridge",
+		"Options": map[string]string{
+			"com.docker.network.bridge.enable_icc": "false",
+		},
+		"Labels": map[string]string{
+			"minisumopod":            "true",
+			"minisumopod.deployment": fmt.Sprint(deploymentID),
+		},
+	})
+	if err != nil {
+		return err
+	}
+	if code >= 300 && code != 409 { // 409 = sudah ada
+		return fmt.Errorf("docker app network create %d", code)
+	}
+	return nil
+}
+
 func (s *server) dockerRun(deploymentID int64, slug, image string, containerPort int) (string, int, error) {
+	if !validImageRef(image) {
+		return "", 0, fmt.Errorf("image template tidak valid")
+	}
+	if containerPort < 1 || containerPort > 65535 {
+		return "", 0, fmt.Errorf("port template tidak valid")
+	}
 	// Tarik image dulu (abaikan error: mungkin sudah ada lokal).
-	_, _, _ = dockerDo("POST", "/images/create?fromImage="+image, nil)
+	_, _, _ = dockerDo("POST", "/images/create?fromImage="+url.QueryEscape(image), nil)
+	if err := ensureAppNetwork(deploymentID); err != nil {
+		return "", 0, err
+	}
 
 	var env []string
 	if needsDatabase(slug) {
@@ -340,7 +422,7 @@ func (s *server) dockerRun(deploymentID int64, slug, image string, containerPort
 		return "", 0, err
 	}
 	if code >= 300 {
-		return "", 0, fmt.Errorf("docker create %d: %s", code, strings.TrimSpace(string(b)))
+		return "", 0, fmt.Errorf("docker create %d", code)
 	}
 	var created struct {
 		ID string `json:"Id"`
@@ -352,21 +434,21 @@ func (s *server) dockerRun(deploymentID int64, slug, image string, containerPort
 		// Sambungkan app ke network internal SEBELUM start supaya nama
 		// container db langsung bisa di-resolve. Port publik tetap lewat
 		// bridge default (network internal tidak meneruskan port masuk).
-		code, b, err = dockerDo("POST", "/networks/"+deployNetworkName(deploymentID)+"/connect",
+		code, _, err = dockerDo("POST", "/networks/"+deployNetworkName(deploymentID)+"/connect",
 			map[string]any{"Container": created.ID})
 		if err != nil {
 			return "", 0, err
 		}
 		if code >= 300 {
-			return "", 0, fmt.Errorf("docker network connect %d: %s", code, strings.TrimSpace(string(b)))
+			return "", 0, fmt.Errorf("docker network connect %d", code)
 		}
 	}
-	code, b, err = dockerDo("POST", "/containers/"+created.ID+"/start", nil)
+	code, _, err = dockerDo("POST", "/containers/"+created.ID+"/start", nil)
 	if err != nil {
 		return "", 0, err
 	}
 	if code >= 300 && code != 304 {
-		return "", 0, fmt.Errorf("docker start %d: %s", code, strings.TrimSpace(string(b)))
+		return "", 0, fmt.Errorf("docker start %d", code)
 	}
 	// Cek container tidak langsung crash (mis. entrypoint gagal):
 	// deployment tidak boleh dilaporkan "running" padahal exited.
@@ -409,35 +491,71 @@ func (s *server) templateSlugOf(deploymentID int64) string {
 	return slug
 }
 
-func (s *server) dockerStop(deploymentID int64) {
-	if cid := s.containerIDOf(deploymentID); cid != "" {
-		_, _, _ = dockerDo("POST", "/containers/"+cid+"/stop?t=5", nil)
+// dockerStop menghentikan app (+ DB pendamping) berdasarkan nama
+// deterministik — bukan container_id dari DB yang bisa basi/dipalsu.
+// 404 (container belum/tidak ada) dianggap sukses; error lain
+// dikembalikan supaya pemanggil tidak menandai berhenti palsu.
+func dockerStopOne(name string, timeoutSec int) error {
+	code, _, err := dockerDo("POST",
+		fmt.Sprintf("/containers/%s/stop?t=%d", name, timeoutSec), nil)
+	if err != nil {
+		return err
 	}
-	if needsDatabase(s.templateSlugOf(deploymentID)) {
-		_, _, _ = dockerDo("POST", "/containers/"+dbContainerName(deploymentID)+"/stop?t=10", nil)
+	if code >= 300 && code != 304 && code != 404 {
+		return fmt.Errorf("docker stop %s %d", name, code)
 	}
+	return nil
 }
 
-func (s *server) dockerRemove(deploymentID int64) {
+func (s *server) dockerStop(deploymentID int64) error {
+	if err := dockerStopOne(appContainerName(deploymentID), 5); err != nil {
+		return err
+	}
+	if needsDatabase(s.templateSlugOf(deploymentID)) {
+		return dockerStopOne(dbContainerName(deploymentID), 10)
+	}
+	return nil
+}
+
+func dockerRemoveOne(path string) error {
+	code, _, err := dockerDo("DELETE", path, nil)
+	if err != nil {
+		return err
+	}
+	if code >= 300 && code != 404 {
+		return fmt.Errorf("docker remove %d", code)
+	}
+	return nil
+}
+
+// dockerRemoveApp hanya menghapus container aplikasi (dipakai saat
+// deployment dihentikan di tengah proses start: volume DB tetap).
+func (s *server) dockerRemoveApp(deploymentID int64) error {
+	return dockerRemoveOne("/containers/" + appContainerName(deploymentID) + "?force=true")
+}
+
+func (s *server) dockerRemove(deploymentID int64) error {
 	withDB := needsDatabase(s.templateSlugOf(deploymentID))
-	if cid := s.containerIDOf(deploymentID); cid != "" {
-		_, _, _ = dockerDo("DELETE", "/containers/"+cid+"?force=true", nil)
+	if err := s.dockerRemoveApp(deploymentID); err != nil {
+		return err
 	}
-	// Nama deterministik juga dibersihkan (container_id bisa basi).
-	_, _, _ = dockerDo("DELETE", "/containers/"+appContainerName(deploymentID)+"?force=true", nil)
 	if withDB {
-		_, _, _ = dockerDo("DELETE", "/containers/"+dbContainerName(deploymentID)+"?force=true&v=true", nil)
-		_, _, _ = dockerDo("DELETE", "/networks/"+deployNetworkName(deploymentID), nil)
-		_, _, _ = dockerDo("DELETE", "/volumes/"+dbVolumeName(deploymentID), nil)
+		if err := dockerRemoveOne("/containers/" + dbContainerName(deploymentID) + "?force=true&v=true"); err != nil {
+			return err
+		}
+		if err := dockerRemoveOne("/networks/" + deployNetworkName(deploymentID)); err != nil {
+			return err
+		}
+		if err := dockerRemoveOne("/volumes/" + dbVolumeName(deploymentID)); err != nil {
+			return err
+		}
 	}
+	return dockerRemoveOne("/networks/" + appNetworkName(deploymentID))
 }
 
 func (s *server) dockerLogs(deploymentID int64) []string {
-	cid := s.containerIDOf(deploymentID)
-	if cid == "" {
-		return nil
-	}
-	code, b, err := dockerDo("GET", "/containers/"+cid+"/logs?stdout=1&stderr=1&tail=100", nil)
+	code, b, err := dockerDo("GET",
+		"/containers/"+appContainerName(deploymentID)+"/logs?stdout=1&stderr=1&tail=100", nil)
 	if err != nil || code >= 300 {
 		return nil
 	}
@@ -450,7 +568,7 @@ func (s *server) dockerLogs(deploymentID int64) []string {
 			size = len(b)
 		}
 		for _, l := range strings.Split(strings.TrimRight(string(b[:size]), "\n"), "\n") {
-			if l != "" {
+			if l = sanitizeLogLine(l); l != "" {
 				lines = append(lines, l)
 			}
 		}
@@ -460,6 +578,21 @@ func (s *server) dockerLogs(deploymentID int64) []string {
 		lines = lines[len(lines)-100:]
 	}
 	return lines
+}
+
+// sanitizeLogLine membuang karakter kontrol/ANSI dari log container
+// dan membatasi panjangnya sebelum dikirim ke browser.
+func sanitizeLogLine(l string) string {
+	var b strings.Builder
+	for _, c := range l {
+		if c == '\t' || c >= ' ' && c != 0x7f {
+			b.WriteRune(c)
+		}
+		if b.Len() >= 2000 {
+			break
+		}
+	}
+	return strings.TrimSpace(b.String())
 }
 
 // containerState: potongan State dari inspect container Docker.

@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strconv"
 	"time"
 )
 
@@ -76,7 +77,19 @@ func (s *server) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"templates": list})
 }
 
-var deploymentNameRe = regexp.MustCompile(`^[a-z]([a-z0-9-]{1,29}[a-z0-9])?$`)
+// Nama 3-31 karakter, diawali huruf, diakhiri alfanumerik, tanpa
+// strip berurutan. Nama reservasi ditolak supaya tidak bisa
+// menyamar jadi layanan platform (subdomain masa depan).
+var deploymentNameRe = regexp.MustCompile(`^[a-z][a-z0-9-]{1,29}[a-z0-9]$`)
+
+var reservedNames = map[string]bool{
+	"admin": true, "api": true, "www": true, "mail": true,
+	"app": true, "auth": true, "login": true, "support": true,
+	"status": true, "sumopod": true, "minisumopod": true,
+	"billing": true, "dashboard": true,
+}
+
+const maxActiveDeployments = 10
 
 type deploymentRequest struct {
 	TemplateID     int64  `json:"template_id"`
@@ -118,8 +131,12 @@ func (s *server) handleCreateDeployment(w http.ResponseWriter, r *http.Request) 
 	if !decodeJSON(w, r, bodyLimit, &req) {
 		return
 	}
-	if !deploymentNameRe.MatchString(req.Name) {
-		writeErr(w, http.StatusBadRequest, "name harus 3-31 karakter: huruf kecil, angka, strip; diawali huruf")
+	if s.rateLimited(w, r, "deploy:"+strconv.FormatInt(u.ID, 10), 30) {
+		return
+	}
+	if !deploymentNameRe.MatchString(req.Name) || reservedNames[req.Name] ||
+		regexp.MustCompile(`--`).MatchString(req.Name) {
+		writeErr(w, http.StatusBadRequest, "name harus 3-31 karakter: huruf kecil, angka, strip tunggal; diawali huruf; bukan nama reservasi")
 		return
 	}
 	if !validIdempotencyKey(req.IdempotencyKey) {
@@ -167,6 +184,24 @@ func (s *server) handleCreateDeployment(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	defer tx.Rollback()
+	// Kunci baris user supaya batas deployment aktif tidak bisa
+	// dilewati request paralel; sekalian men-serialkan debit.
+	var lockedID int64
+	if err := tx.QueryRow(`SELECT id FROM users WHERE id=$1 FOR UPDATE`, u.ID).Scan(&lockedID); err != nil {
+		writeErr(w, http.StatusInternalServerError, "gagal membuat deployment")
+		return
+	}
+	var active int
+	if err := tx.QueryRow(
+		`SELECT count(*) FROM deployments
+		 WHERE user_id=$1 AND status IN ('creating','starting','running')`, u.ID).Scan(&active); err != nil {
+		writeErr(w, http.StatusInternalServerError, "gagal membuat deployment")
+		return
+	}
+	if active >= maxActiveDeployments {
+		writeErr(w, http.StatusConflict, "batas deployment aktif tercapai; hentikan/hapus deployment lain dulu")
+		return
+	}
 	var depID int64
 	err = tx.QueryRow(
 		`INSERT INTO deployments (user_id, template_id, name, status, url, price_per_hour,
@@ -282,8 +317,14 @@ func (s *server) handleStopDeployment(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if d.Backend == "docker" {
-		s.dockerStop(d.ID)
+	// Container dihentikan DULU dan kegagalannya dilaporkan: status
+	// tidak boleh 'stopped' (penagihan berhenti) sementara container
+	// masih jalan gratis.
+	if d.Backend == "docker" && d.Status != "stopped" {
+		if err := s.dockerStop(d.ID); err != nil {
+			writeErr(w, http.StatusBadGateway, "gagal menghentikan container; deployment belum dihentikan, coba lagi")
+			return
+		}
 	}
 	_, err := s.db.Exec(
 		`UPDATE deployments SET status='stopped', updated_at=now() WHERE id=$1 AND status <> 'stopped'`, d.ID)
@@ -305,7 +346,7 @@ func (s *server) handleStartDeployment(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if d.Status == "running" || d.Status == "creating" {
+	if d.Status == "running" || d.Status == "creating" || d.Status == "starting" {
 		writeJSON(w, http.StatusOK, d)
 		return
 	}
@@ -325,7 +366,7 @@ func (s *server) handleStartDeployment(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "gagal memulai deployment")
 		return
 	}
-	if status == "running" || status == "creating" {
+	if status == "running" || status == "creating" || status == "starting" {
 		_ = tx.Commit()
 		writeJSON(w, http.StatusOK, d)
 		return
@@ -371,7 +412,10 @@ func (s *server) handleDeleteDeployment(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if d.Backend == "docker" {
-		s.dockerRemove(d.ID)
+		if err := s.dockerRemove(d.ID); err != nil {
+			writeErr(w, http.StatusBadGateway, "gagal menghapus container; deployment belum dihapus, coba lagi")
+			return
+		}
 	}
 	if _, err := s.db.Exec(`DELETE FROM deployments WHERE id=$1`, d.ID); err != nil {
 		writeErr(w, http.StatusInternalServerError, "gagal menghapus deployment")

@@ -68,6 +68,7 @@ type appConfig struct {
 	rateAuth         int           // request/menit per IP untuk register+login
 	rateTopup        int           // request/menit per user untuk buat topup
 	rateChat         int           // request/menit per API key untuk chat
+	trustProxy       bool          // TRUST_PROXY: percaya X-Real-IP/X-Forwarded-For dari reverse proxy sendiri
 }
 
 func defaultConfig() appConfig {
@@ -76,7 +77,7 @@ func defaultConfig() appConfig {
 		deployBackend: "simulated",
 		billingPeriod: time.Hour,
 		aiProvider:    "mock",
-		rateAuth:      60,
+		rateAuth:      20,
 		rateTopup:     30,
 		rateChat:      60,
 	}
@@ -88,6 +89,9 @@ func loadConfig() appConfig {
 		cfg.sandboxMode = v == "true" || v == "1"
 	}
 	cfg.webhookSecret = os.Getenv("SANDBOX_WEBHOOK_SECRET")
+	if v := os.Getenv("TRUST_PROXY"); v != "" {
+		cfg.trustProxy = v == "true" || v == "1"
+	}
 	if v := os.Getenv("DEPLOY_BACKEND"); v == "docker" {
 		cfg.deployBackend = "docker"
 	}
@@ -116,4 +120,16 @@ func normalizePublicHost(v string) string {
 		return ""
 	}
 	return v
+}
+
+// validateSecret menolak secret pendek / placeholder contoh. JWT dan
+// webhook secret yang bisa ditebak = seluruh auth bisa dipalsukan,
+// jadi server menolak start daripada jalan tidak aman diam-diam.
+func validateSecret(name, v string) {
+	lower := strings.ToLower(v)
+	if len(v) < 32 || strings.Contains(lower, "ganti") ||
+		strings.Contains(lower, "change-me") || strings.Contains(lower, "changeme") ||
+		strings.Contains(lower, "example") || strings.Contains(lower, "contoh") {
+		log.Fatalf("%s harus acak minimal 32 karakter (buat mis. `openssl rand -hex 32`), bukan placeholder contoh", name)
+	}
 }

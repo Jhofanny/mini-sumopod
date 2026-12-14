@@ -1,0 +1,5 @@
+.env
+mini-sumopod-api
+api
+*_test.go
+coverage.out

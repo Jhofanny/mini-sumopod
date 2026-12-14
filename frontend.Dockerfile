@@ -12,11 +12,26 @@ COPY --from=build /src/dist /usr/share/nginx/html
 RUN printf '%s\n' \
   'server {' \
   '  listen 80;' \
+  '  server_tokens off;' \
   '  root /usr/share/nginx/html;' \
-  '  location /api/ { proxy_pass http://backend:8080; proxy_set_header Host $host; }' \
-  '  location /auth/ { proxy_pass http://backend:8080; proxy_set_header Host $host; }' \
-  '  location /v1/ { proxy_pass http://backend:8080; proxy_set_header Host $host; }' \
-  '  location /webhooks/ { proxy_pass http://backend:8080; proxy_set_header Host $host; }' \
+  '  client_max_body_size 300k;' \
+  '  add_header X-Content-Type-Options nosniff always;' \
+  '  add_header X-Frame-Options DENY always;' \
+  '  add_header Referrer-Policy no-referrer always;' \
+  '  add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;' \
+  '  add_header Content-Security-Policy "default-src '\''self'\''; script-src '\''self'\''; style-src '\''self'\'' '\''unsafe-inline'\'' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src '\''self'\'' data:; connect-src '\''self'\''; frame-ancestors '\''none'\''; base-uri '\''self'\''; form-action '\''self'\''" always;' \
+  '  location /api/ { proxy_pass http://backend:8080; include /etc/nginx/proxy_params; }' \
+  '  location /auth/ { proxy_pass http://backend:8080; include /etc/nginx/proxy_params; }' \
+  '  location /v1/ { proxy_pass http://backend:8080; include /etc/nginx/proxy_params; proxy_buffering off; proxy_read_timeout 120s; }' \
+  '  location /webhooks/ { proxy_pass http://backend:8080; include /etc/nginx/proxy_params; }' \
   '  location / { try_files $uri $uri/ /index.html; }' \
-  '}' > /etc/nginx/conf.d/default.conf
+  '}' > /etc/nginx/conf.d/default.conf \
+ && printf '%s\n' \
+  'proxy_set_header Host $host;' \
+  'proxy_set_header X-Real-IP $remote_addr;' \
+  'proxy_set_header X-Forwarded-For $remote_addr;' \
+  'proxy_set_header X-Forwarded-Proto $scheme;' \
+  'proxy_connect_timeout 5s;' \
+  'proxy_read_timeout 60s;' \
+  > /etc/nginx/proxy_params
 EXPOSE 80

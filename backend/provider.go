@@ -20,13 +20,20 @@ type aiProvider interface {
 	Complete(ctx context.Context, model string, messages []chatMessage) (content string, promptTokens, completionTokens int, err error)
 }
 
-// approxTokens: perkiraan deterministik ~1.3 token per kata.
+// approxTokens: perkiraan deterministik. Ambil yang terbesar dari
+// ~1.3 token/kata dan ~1 token/4 rune — teks tanpa spasi (CJK,
+// kode, base64) tidak boleh lolos hampir gratis dari kuota.
 func approxTokens(text string) int {
 	words := len(strings.Fields(text))
-	if words == 0 {
+	byWords := int(math.Ceil(float64(words) * 1.3))
+	byRunes := int(math.Ceil(float64(len([]rune(text))) / 4))
+	if byRunes > byWords {
+		return byRunes
+	}
+	if byWords == 0 {
 		return 1
 	}
-	return int(math.Ceil(float64(words) * 1.3))
+	return byWords
 }
 
 type mockProvider struct{}

@@ -7,6 +7,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 const TOKEN_KEY = 'minisumopod_token'
 
+// Hanya http/https yang boleh jadi href (URL deployment dari API).
+const safeUrl = (u) => (typeof u === 'string' && /^https?:\/\//.test(u) ? u : null)
+
 function errMessage(data, status) {
   if (data && typeof data.error === 'string') return data.error
   if (data && data.error && typeof data.error.message === 'string') return data.error.message
@@ -301,11 +304,11 @@ function Landing({ onAuth }) {
               </div>
               <div className="field">
                 <label htmlFor="auth-password">Password</label>
-                <input id="auth-password" className="input" type="password" required minLength={8}
+                <input id="auth-password" className="input" type="password" required minLength={isRegister ? 10 : undefined} maxLength={72}
                   autoComplete={isRegister ? 'new-password' : 'current-password'}
                   value={password} onChange={(e) => setPassword(e.target.value)}
-                  placeholder={isRegister ? 'Minimal 8 karakter' : 'Passwordmu'} />
-                {isRegister && <p className="hint">Minimal 8 karakter.</p>}
+                  placeholder={isRegister ? 'Minimal 10 karakter' : 'Passwordmu'} />
+                {isRegister && <p className="hint">Minimal 10 karakter, bukan password umum.</p>}
               </div>
               <button type="submit" className="btn btn-primary btn-block" disabled={busy}>
                 {busy ? 'Memproses…' : isRegister ? 'Daftar & masuk' : 'Masuk'}
@@ -805,8 +808,8 @@ function DeployPage({ toast, refreshBalance, go }) {
                         </div>
                         <dl className="kv" style={{ marginTop: 14 }}>
                           <dt>URL</dt>
-                          <dd>{d.url
-                            ? <a href={d.url} target="_blank" rel="noreferrer">{d.url}</a>
+                          <dd>{safeUrl(d.url)
+                            ? <a href={safeUrl(d.url)} target="_blank" rel="noreferrer">{d.url}</a>
                             : <span className="muted">Menunggu aplikasi jalan…</span>}</dd>
                           <dt>Dibayar sampai</dt><dd>{fmtDate(d.paid_until)}</dd>
                           <dt>Dibuat</dt><dd>{fmtDate(d.created_at)}</dd>
@@ -823,9 +826,9 @@ function DeployPage({ toast, refreshBalance, go }) {
                             </button>
                           )}
                           <button type="button" className="btn btn-sm" onClick={() => setLogsFor(d)}>Lihat log</button>
-                          {d.url && st === 'running' && (
+                          {safeUrl(d.url) && st === 'running' && (
                             <>
-                              <a className="btn btn-sm btn-primary" href={d.url} target="_blank" rel="noreferrer">
+                              <a className="btn btn-sm btn-primary" href={safeUrl(d.url)} target="_blank" rel="noreferrer">
                                 Buka aplikasi
                               </a>
                               <button type="button" className="btn btn-sm"

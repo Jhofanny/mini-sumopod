@@ -11,11 +11,13 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -57,21 +59,57 @@ func writeErr(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 
-// validEmail memeriksa format email secara sederhana (ada @ dan titik
-// setelahnya). Bukan validasi penuh RFC — cukup untuk mencegah input
-// asal-asalan.
+// validEmail memeriksa format email secara sederhana dan menolak
+// spasi/karakter kontrol (yang bisa dipakai menyelundupkan header
+// atau mengacaukan log). Bukan validasi penuh RFC.
 func validEmail(e string) bool {
-	e = strings.TrimSpace(e)
-	if len(e) < 5 || len(e) > 254 {
+	if len(e) < 5 || len(e) > 254 || strings.TrimSpace(e) != e {
 		return false
+	}
+	for _, c := range e {
+		if c <= ' ' || c == 0x7f || strings.ContainsRune(`<>()[]\\,;:"`, c) {
+			return false
+		}
 	}
 	at := strings.Index(e, "@")
-	if at < 1 || at != strings.LastIndex(e, "@") {
+	if at < 1 || at > 64 || at != strings.LastIndex(e, "@") {
 		return false
 	}
-	dot := strings.LastIndex(e, ".")
-	return dot > at+1 && dot < len(e)-1
+	domain := e[at+1:]
+	dot := strings.LastIndex(domain, ".")
+	return dot > 0 && dot < len(domain)-1 &&
+		!strings.HasPrefix(domain, ".") && !strings.HasPrefix(domain, "-") &&
+		!strings.Contains(domain, "..")
 }
+
+// passwordPolicy: 10-72 byte (72 = batas bcrypt; lebih panjang
+// ditolak jelas, bukan dipotong diam-diam), bukan password umum,
+// dan tidak mengandung bagian lokal email.
+var commonPasswords = map[string]bool{
+	"password123": true, "password1234": true, "1234567890": true,
+	"qwerty12345": true, "admin12345": true, "letmein123": true,
+	"indonesia123": true, "jakarta123": true, "sumopod123": true,
+}
+
+func validPassword(email, pw string) bool {
+	if len(pw) < 10 || len(pw) > 72 {
+		return false
+	}
+	if commonPasswords[strings.ToLower(pw)] {
+		return false
+	}
+	if local, _, ok := strings.Cut(email, "@"); ok && len(local) >= 4 &&
+		strings.Contains(strings.ToLower(pw), strings.ToLower(local)) {
+		return false
+	}
+	return true
+}
+
+// dummyHash untuk membandingkan password saat email tidak ditemukan,
+// supaya waktu respons login tidak membocorkan email mana terdaftar
+// (sebelumnya: tidak ada user = respons instan, ada user = bcrypt).
+var dummyHash, _ = bcrypt.GenerateFromPassword(
+	[]byte("dummy-password-bukan-akun-asli"), bcrypt.DefaultCost)
 
 func newJTI() string {
 	b := make([]byte, 16)
@@ -131,8 +169,10 @@ func (s *server) authenticate(r *http.Request) (user, string, error) {
 	if jti == "" || sub == 0 {
 		return user{}, "", errors.New("token tidak valid")
 	}
-	// Sesi harus masih ada di Redis (logout menghapusnya).
-	if err := s.rdb.Get(r.Context(), "session:"+jti).Err(); err != nil {
+	// Sesi harus masih ada di Redis (logout menghapusnya) DAN milik
+	// user yang sama dengan klaim sub token.
+	sessUser, err := s.rdb.Get(r.Context(), "session:"+jti).Result()
+	if err != nil || sessUser != strconv.FormatInt(int64(sub), 10) {
 		return user{}, "", errors.New("sesi sudah berakhir atau dicabut")
 	}
 	var u user
@@ -150,7 +190,7 @@ func (s *server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusMethodNotAllowed, "method tidak diizinkan")
 		return
 	}
-	if s.rateLimited(w, r, "auth:"+clientIP(r), s.cfg.rateAuth) {
+	if s.rateLimited(w, r, "auth:"+s.clientIP(r), s.cfg.rateAuth) {
 		return
 	}
 	var req authRequest
@@ -162,8 +202,9 @@ func (s *server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "email tidak valid")
 		return
 	}
-	if len(req.Password) < 8 {
-		writeErr(w, http.StatusBadRequest, "password minimal 8 karakter")
+	if !validPassword(req.Email, req.Password) {
+		writeErr(w, http.StatusBadRequest,
+			"password harus 10-72 karakter, bukan password umum, dan tidak mengandung nama email")
 		return
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
@@ -193,7 +234,7 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusMethodNotAllowed, "method tidak diizinkan")
 		return
 	}
-	if s.rateLimited(w, r, "auth:"+clientIP(r), s.cfg.rateAuth) {
+	if s.rateLimited(w, r, "auth:"+s.clientIP(r), s.cfg.rateAuth) {
 		return
 	}
 	var req authRequest
@@ -201,6 +242,13 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Email = strings.TrimSpace(strings.ToLower(req.Email))
+	// Batas per akun (selain per IP): credential stuffing terarah ke
+	// satu email tetap terbatas walau penyerang berganti IP. Email
+	// di-hash supaya tidak tersimpan polos sebagai key Redis.
+	emailKey := sha256.Sum256([]byte(req.Email))
+	if s.rateLimited(w, r, "auth-email:"+hex.EncodeToString(emailKey[:16]), 10) {
+		return
+	}
 	var u user
 	var hash string
 	err := s.db.QueryRow(
@@ -209,6 +257,7 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	// Pesan sengaja sama untuk email tidak ada dan password salah:
 	// penyerang tidak boleh tahu email mana yang terdaftar.
 	if err != nil {
+		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(req.Password))
 		writeErr(w, http.StatusUnauthorized, "email atau password salah")
 		return
 	}

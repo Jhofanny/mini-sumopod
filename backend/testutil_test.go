@@ -7,13 +7,17 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -163,4 +167,19 @@ func doReqRaw(t *testing.T, h http.Handler, method, path string, headers map[str
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec.Code, rec.Header(), rec.Body.String()
+}
+
+// signWebhookHeaders membuat header webhook valid (HMAC atas
+// "<timestamp>.<body JSON + newline harness>") untuk payload.
+func signWebhookHeaders(secret string, payload map[string]any, ts time.Time) map[string]string {
+	raw, _ := json.Marshal(payload)
+	raw = append(raw, '\n')
+	tsStr := strconv.FormatInt(ts.Unix(), 10)
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(tsStr + "."))
+	mac.Write(raw)
+	return map[string]string{
+		"X-Sandbox-Timestamp": tsStr,
+		"X-Sandbox-Signature": "sha256=" + hex.EncodeToString(mac.Sum(nil)),
+	}
 }
