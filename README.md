@@ -141,14 +141,17 @@ curl http://localhost:8080/v1/chat/completions \
 cd backend && go vet ./... && go test ./...
 ```
 
-9 tes integrasi (Postgres + Redis asli, database `sumopod_test` dibuat
-otomatis): idempotency topup + replay tidak double-credit, webhook
-secret/nominal, anti-IDOR, rate limit, deploy saldo kurang/stop/start/
-perpanjangan, beli kuota, chat memotong kuota, key revoke.
+17 tes (integrasi Postgres + Redis asli, database `sumopod_test`
+dibuat otomatis, plus unit logika Docker): idempotency topup + replay
+tidak double-credit, webhook secret/HMAC/nominal, anti-IDOR, rate
+limit, deploy saldo kurang/stop/start/perpanjangan, URL publik
+deployment, builder WordPress+MariaDB pendamping, capability per
+template, verdict container exited -> failed, beli kuota, chat
+memotong kuota, streaming SSE kuota sekali, key revoke.
 
 Alur UI juga diverifikasi end-to-end dengan Playwright (desktop 1440 + HP
 390, overflow 0): daftar → topup sandbox → deploy → berjalan → beli kuota
-→ buat API key → chat → logout. Screenshot di `shots-final/`.
+→ buat API key → chat streaming. Screenshot awal di `shots-final/`.
 
 ## Batasan demo (sengaja, ditulis jujur)
 
