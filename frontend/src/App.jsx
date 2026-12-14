@@ -11,7 +11,14 @@ function errMessage(data, status) {
   if (data && typeof data.error === 'string') return data.error
   if (data && data.error && typeof data.error.message === 'string') return data.error.message
   if (data && typeof data.message === 'string') return data.message
-  return `Permintaan gagal (HTTP ${status})`
+  // Cadangan ramah Bahasa Indonesia bila server tidak memberi pesan.
+  if (status === 401) return 'Sesi kamu sudah berakhir. Masuk lagi ya.'
+  if (status === 402) return 'Saldo atau kuota tidak cukup. Topup dulu untuk melanjutkan.'
+  if (status === 404) return 'Data yang dicari tidak ditemukan.'
+  if (status === 409) return 'Permintaan bentrok dengan data yang sudah ada. Muat ulang halaman lalu coba lagi.'
+  if (status === 429) return 'Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi.'
+  if (status >= 500) return 'Server sedang bermasalah. Coba lagi beberapa saat lagi.'
+  return `Permintaan gagal (HTTP ${status}). Coba lagi ya.`
 }
 
 async function api(path, { method = 'GET', body, token, auth = true } = {}) {
@@ -89,8 +96,43 @@ const NAV = [
 function Loading({ text = 'Memuat…' }) {
   return <div className="loading" role="status"><span className="spinner" />{text}</div>
 }
-function Empty({ title, children }) {
-  return <div className="empty"><strong>{title}</strong>{children}</div>
+/* Skeleton: bayangan bentuk konten saat data awal dimuat. */
+function Skeleton({ rows = 3, label = 'Memuat data…' }) {
+  return (
+    <div className="skeleton" role="status" aria-label={label}>
+      {Array.from({ length: rows }).map((_, i) => (
+        <div key={i} className="skeleton-row" style={{ width: `${92 - i * 14}%` }} />
+      ))}
+      <span className="sr-only">{label}</span>
+    </div>
+  )
+}
+function SkeletonCards({ count = 3, label = 'Memuat data…' }) {
+  return (
+    <div className="template-grid" role="status" aria-label={label}>
+      {Array.from({ length: count }).map((_, i) => (
+        <div key={i} className="card skeleton-card">
+          <div className="skeleton-row" style={{ width: '55%' }} />
+          <div className="skeleton-row" style={{ width: '90%' }} />
+          <div className="skeleton-row" style={{ width: '70%' }} />
+        </div>
+      ))}
+      <span className="sr-only">{label}</span>
+    </div>
+  )
+}
+function Empty({ title, children, actionLabel, onAction }) {
+  return (
+    <div className="empty">
+      <strong>{title}</strong>
+      {children}
+      {actionLabel && onAction && (
+        <div style={{ marginTop: 14 }}>
+          <button type="button" className="btn btn-sm btn-primary" onClick={onAction}>{actionLabel}</button>
+        </div>
+      )}
+    </div>
+  )
 }
 function ErrorBox({ message, onRetry }) {
   return (
@@ -352,7 +394,7 @@ function Dashboard({ user, balance, go }) {
             <h2>Transaksi terakhir</h2>
             <button type="button" className="btn btn-sm" onClick={() => go('wallet')}>Lihat semua</button>
           </div>
-          {wallet.loading ? <Loading /> : wallet.error
+          {wallet.loading ? <Skeleton rows={4} label="Memuat transaksi…" /> : wallet.error
             ? <ErrorBox message={wallet.error} onRetry={() => wallet.reload()} />
             : <LedgerTable rows={ledger} />}
         </section>
@@ -384,7 +426,7 @@ function WalletPage({ balance, go }) {
             <h2>Ledger</h2>
             <button type="button" className="btn btn-sm" onClick={() => wallet.reload()}>{icons.refresh} Muat ulang</button>
           </div>
-          {wallet.loading ? <Loading /> : wallet.error
+          {wallet.loading ? <Skeleton rows={6} label="Memuat riwayat saldo…" /> : wallet.error
             ? <ErrorBox message={wallet.error} onRetry={() => wallet.reload()} />
             : <LedgerTable rows={rows} />}
         </section>
@@ -411,8 +453,8 @@ function TopupPage({ toast, refreshBalance }) {
   async function createTopup(e) {
     e.preventDefault()
     setError('')
-    if (!Number.isFinite(amount) || amount < 1000) {
-      setError('Nominal minimal Rp1.000.')
+    if (!Number.isFinite(amount) || amount < 10000 || amount > 10000000 || amount % 1000 !== 0) {
+      setError('Nominal harus Rp10.000–Rp10.000.000 dan kelipatan Rp1.000.')
       return
     }
     setBusy(true)
@@ -471,10 +513,10 @@ function TopupPage({ toast, refreshBalance }) {
             </div>
             <div className="field">
               <label htmlFor="custom-amount">Atau nominal lain (Rp)</label>
-              <input id="custom-amount" className="input" type="number" min="1000" step="1000"
+              <input id="custom-amount" className="input" type="number" min="10000" max="10000000" step="1000"
                 inputMode="numeric" placeholder="Contoh: 75000"
                 value={custom} onChange={(e) => setCustom(e.target.value)} />
-              <p className="hint">Minimal Rp1.000. Kosongkan untuk memakai nominal pilihan di atas.</p>
+              <p className="hint">Rp10.000–Rp10.000.000, kelipatan Rp1.000. Kosongkan untuk memakai nominal pilihan di atas.</p>
             </div>
             <div className="field">
               <label id="method-label">Metode pembayaran</label>
@@ -534,7 +576,7 @@ function TopupPage({ toast, refreshBalance }) {
             <h2>Riwayat topup</h2>
             <button type="button" className="btn btn-sm" onClick={() => history.reload()}>{icons.refresh} Muat ulang</button>
           </div>
-          {history.loading ? <Loading /> : history.error
+          {history.loading ? <Skeleton rows={3} label="Memuat riwayat topup…" /> : history.error
             ? <ErrorBox message={history.error} onRetry={() => history.reload()} />
             : topups.length === 0
               ? <Empty title="Belum ada topup">Tagihan topup pertamamu akan muncul di sini.</Empty>
@@ -630,8 +672,8 @@ function DeployPage({ toast, refreshBalance, go }) {
     setError('')
     if (!chosen) { setError('Pilih template dulu ya.'); return }
     const clean = name.trim().toLowerCase()
-    if (!/^[a-z0-9][a-z0-9-]{1,30}$/.test(clean)) {
-      setError('Nama aplikasi: 2–31 karakter, huruf kecil, angka, atau tanda hubung, diawali huruf/angka.')
+    if (!/^[a-z]([a-z0-9-]{1,29}[a-z0-9])?$/.test(clean)) {
+      setError('Nama aplikasi: 3–31 karakter, diawali huruf kecil, berisi huruf kecil/angka/tanda hubung, dan diakhiri huruf atau angka.')
       return
     }
     setBusy(true)
@@ -676,7 +718,7 @@ function DeployPage({ toast, refreshBalance, go }) {
 
         <section aria-label="Katalog template">
           <h2 style={{ fontSize: 18, fontWeight: 700, marginBottom: 14 }}>Katalog template</h2>
-          {templates.loading ? <Loading text="Memuat template…" /> : templates.error
+          {templates.loading ? <SkeletonCards count={4} label="Memuat template…" /> : templates.error
             ? <ErrorBox message={templates.error} onRetry={() => templates.reload()} />
             : list.length === 0
               ? <div className="card"><Empty title="Belum ada template">Katalog template masih kosong.</Empty></div>
@@ -720,7 +762,7 @@ function DeployPage({ toast, refreshBalance, go }) {
               <input id="app-name" className="input" required value={name}
                 onChange={(e) => setName(e.target.value.toLowerCase())}
                 placeholder="contoh: toko-saya" autoComplete="off" />
-              <p className="hint">Huruf kecil, angka, tanda hubung. Nama ini jadi bagian URL aplikasimu.</p>
+              <p className="hint">3–31 karakter, diawali huruf kecil. Nama ini jadi bagian URL aplikasimu.</p>
             </div>
             <button type="submit" className="btn btn-primary" disabled={busy || !chosen}>
               {busy ? 'Men-deploy…' : chosen ? `Deploy ${chosen.name}` : 'Pilih template dulu'}
@@ -733,10 +775,14 @@ function DeployPage({ toast, refreshBalance, go }) {
             <h2 style={{ fontSize: 18, fontWeight: 700 }}>Deployment saya</h2>
             <button type="button" className="btn btn-sm" onClick={() => deps.reload()}>{icons.refresh} Muat ulang</button>
           </div>
-          {deps.loading ? <Loading /> : deps.error
+          {deps.loading ? <Skeleton rows={4} label="Memuat deployment…" /> : deps.error
             ? <ErrorBox message={deps.error} onRetry={() => deps.reload()} />
             : deployments.length === 0
-              ? <div className="card"><Empty title="Belum ada deployment">Deploy aplikasi pertamamu dari katalog di atas.</Empty></div>
+              ? <div className="card"><Empty title="Belum ada deployment"
+                  actionLabel="Deploy aplikasi pertama"
+                  onAction={() => document.getElementById('app-name')?.focus()}>
+                  Pilih template di katalog atas, beri nama, lalu klik Deploy.
+                </Empty></div>
               : (
                 <div className="stack">
                   {deployments.map((d) => {
@@ -778,10 +824,15 @@ function DeployPage({ toast, refreshBalance, go }) {
                           )}
                           <button type="button" className="btn btn-sm" onClick={() => setLogsFor(d)}>Lihat log</button>
                           {d.url && st === 'running' && (
-                            <button type="button" className="btn btn-sm"
-                              onClick={() => copyText(d.url, toast, 'URL aplikasi disalin.')}>
-                              {icons.copy} Salin URL
-                            </button>
+                            <>
+                              <a className="btn btn-sm btn-primary" href={d.url} target="_blank" rel="noreferrer">
+                                Buka aplikasi
+                              </a>
+                              <button type="button" className="btn btn-sm"
+                                onClick={() => copyText(d.url, toast, 'URL aplikasi disalin.')}>
+                                {icons.copy} Salin URL
+                              </button>
+                            </>
                           )}
                           <button type="button" className="btn btn-sm btn-danger" disabled={actionId === d.id}
                             onClick={() => setConfirm({ type: 'delete', dep: d })}>Hapus</button>
@@ -835,6 +886,7 @@ function AiPage({ toast, refreshBalance, go }) {
   const [chatBusy, setChatBusy] = useState(false)
   const [chatResult, setChatResult] = useState(null)
   const [chatError, setChatError] = useState('')
+  const chatAbort = useRef(null)
 
   const modelList = models.data?.models || []
   const quotas = quota.data?.quotas || []
@@ -889,17 +941,89 @@ function AiPage({ toast, refreshBalance, go }) {
     setChatError(''); setChatResult(null)
     if (!chatKey.trim()) { setChatError('Isi API key dulu — buat key baru di atas atau tempel key yang sudah ada.'); return }
     if (!chatModel) { setChatError('Pilih model dulu.'); return }
+    if (!prompt.trim()) { setChatError('Tulis pesan dulu ya.'); return }
     setChatBusy(true)
+    const controller = new AbortController()
+    chatAbort.current = controller
+    // Jawaban ditampilkan bertahap (streaming) seperti playground AI.
+    setChatResult({ reply: '', usage: null, model: chatModel, streaming: true })
     try {
-      const data = await api('/v1/chat/completions', {
-        method: 'POST',
-        token: chatKey.trim(),
-        body: { model: chatModel, messages: [{ role: 'user', content: prompt }] },
-      })
-      const reply = data.choices?.[0]?.message?.content ?? data.choices?.[0]?.text ?? ''
-      setChatResult({ reply: reply || '(jawaban kosong)', usage: data.usage || null, model: data.model || chatModel })
+      let res
+      try {
+        res = await fetch('/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${chatKey.trim()}`,
+          },
+          body: JSON.stringify({
+            model: chatModel,
+            messages: [{ role: 'user', content: prompt }],
+            stream: true,
+            stream_options: { include_usage: true },
+          }),
+          signal: controller.signal,
+        })
+      } catch (err) {
+        if (err.name === 'AbortError') throw err
+        throw new Error('Tidak bisa menghubungi server. Periksa koneksi lalu coba lagi.')
+      }
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        throw new Error(errMessage(data, res.status))
+      }
+      if (!res.body || !res.body.getReader) {
+        // Browser lama tanpa ReadableStream: baca sekaligus.
+        const text = await res.text()
+        const reply = [...text.matchAll(/"content":"((?:[^"\\]|\\.)*)"/g)]
+          .map((m) => JSON.parse(`"${m[1]}"`)).join('')
+        setChatResult({ reply: reply || '(jawaban kosong)', usage: null, model: chatModel, streaming: false })
+      } else {
+        const reader = res.body.getReader()
+        const decoder = new TextDecoder()
+        let buffer = ''
+        let reply = ''
+        let usage = null
+        let model = chatModel
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (done) break
+          buffer += decoder.decode(value, { stream: true })
+          const lines = buffer.split('\n')
+          buffer = lines.pop() || ''
+          for (const line of lines) {
+            const trimmed = line.trim()
+            if (!trimmed.startsWith('data:')) continue
+            const payload = trimmed.slice(5).trim()
+            if (payload === '[DONE]') continue
+            try {
+              const ev = JSON.parse(payload)
+              if (ev.model) model = ev.model
+              if (ev.usage) usage = ev.usage
+              const piece = ev.choices?.[0]?.delta?.content || ''
+              if (piece) {
+                reply += piece
+                setChatResult({ reply, usage, model, streaming: true })
+              }
+            } catch { /* potongan belum utuh, abaikan */ }
+          }
+        }
+        setChatResult({ reply: reply || '(jawaban kosong)', usage, model, streaming: false })
+      }
       quota.reload(true); usage.reload(true)
-    } catch (err) { setChatError(err.message) } finally { setChatBusy(false) }
+    } catch (err) {
+      if (err.name === 'AbortError') {
+        setChatResult((r) => (r ? { ...r, streaming: false, stopped: true } : r))
+        setChatError('Streaming dihentikan. Kuota untuk permintaan ini sudah terpotong saat permintaan dimulai.')
+        quota.reload(true); usage.reload(true)
+      } else {
+        setChatResult(null)
+        setChatError(err.message)
+      }
+    } finally {
+      setChatBusy(false)
+      chatAbort.current = null
+    }
   }
 
   const curlExample = [
@@ -910,6 +1034,7 @@ function AiPage({ toast, refreshBalance, go }) {
     `    "model": "${chatModel || 'nama-model'}",`,
     `    "messages": [{"role": "user", "content": "Halo!"}]`,
     `  }'`,
+    `# Streaming: tambah "stream": true di body untuk jawaban SSE bertahap.`,
   ].join('\n')
 
   return (
@@ -926,9 +1051,29 @@ function AiPage({ toast, refreshBalance, go }) {
           </div>
         )}
 
+        <section className="card" aria-label="Mulai cepat">
+          <div className="card-head">
+            <h2>Mulai cepat</h2>
+            <span className="badge badge-blue">Kompatibel OpenAI</span>
+          </div>
+          <ol className="quickstart">
+            <li><strong>Beli kuota</strong><span>Pilih model di katalog bawah, bayar pakai saldo.</span></li>
+            <li><strong>Buat API key</strong><span>Key tampil sekali — simpan di tempat aman.</span></li>
+            <li><strong>Panggil API</strong><span>Ganti base URL &amp; key di klien OpenAI favoritmu, atau coba test console di bawah.</span></li>
+          </ol>
+          <div className="base-url">
+            <span className="small muted">Base URL</span>
+            <code className="mono">{window.location.origin}/v1</code>
+            <button type="button" className="btn btn-sm"
+              onClick={() => copyText(`${window.location.origin}/v1`, toast, 'Base URL disalin.')}>
+              {icons.copy} Salin
+            </button>
+          </div>
+        </section>
+
         <section aria-label="Katalog model AI">
           <h2 style={{ fontSize: 18, fontWeight: 700, marginBottom: 14 }}>Katalog model</h2>
-          {models.loading ? <Loading text="Memuat model…" /> : models.error
+          {models.loading ? <SkeletonCards count={3} label="Memuat model AI…" /> : models.error
             ? <ErrorBox message={models.error} onRetry={() => models.reload()} />
             : modelList.length === 0
               ? <div className="card"><Empty title="Belum ada model">Katalog model AI masih kosong.</Empty></div>
@@ -963,7 +1108,7 @@ function AiPage({ toast, refreshBalance, go }) {
             <h2>Kuota saya</h2>
             <button type="button" className="btn btn-sm" onClick={() => quota.reload()}>{icons.refresh} Muat ulang</button>
           </div>
-          {quota.loading ? <Loading /> : quota.error
+          {quota.loading ? <Skeleton rows={3} label="Memuat kuota…" /> : quota.error
             ? <ErrorBox message={quota.error} onRetry={() => quota.reload()} />
             : quotas.length === 0
               ? <Empty title="Belum punya kuota AI">Beli paket kuota dari katalog model di atas untuk mulai.</Empty>
@@ -1024,7 +1169,7 @@ function AiPage({ toast, refreshBalance, go }) {
           )}
 
           <div style={{ marginTop: 18 }}>
-            {keys.loading ? <Loading /> : keys.error
+            {keys.loading ? <Skeleton rows={2} label="Memuat API key…" /> : keys.error
               ? <ErrorBox message={keys.error} onRetry={() => keys.reload()} />
               : keyList.length === 0
                 ? <Empty title="Belum ada API key">Buat key pertamamu dengan form di atas.</Empty>
@@ -1077,19 +1222,39 @@ function AiPage({ toast, refreshBalance, go }) {
                 onChange={(e) => setPrompt(e.target.value)} />
             </div>
             {chatError && <div className="alert alert-error" role="alert">{chatError}</div>}
-            <button type="submit" className="btn btn-primary" disabled={chatBusy}>
-              {chatBusy ? 'Mengirim…' : 'Kirim ke model'}
-            </button>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              <button type="submit" className="btn btn-primary" disabled={chatBusy}>
+                {chatBusy ? 'Menghasilkan respons…' : 'Kirim ke model'}
+              </button>
+              {chatBusy && (
+                <button type="button" className="btn" onClick={() => chatAbort.current?.abort()}>
+                  Hentikan
+                </button>
+              )}
+            </div>
           </form>
           {chatResult && (
             <div style={{ marginTop: 18 }}>
-              <p className="small muted" style={{ marginBottom: 8 }}>
-                Jawaban dari <strong>{chatResult.model}</strong>
-                {chatResult.usage && (
-                  <> · token: prompt {num(chatResult.usage.prompt_tokens)}, jawaban {num(chatResult.usage.completion_tokens)}, total {num(chatResult.usage.total_tokens)}</>
+              <div className="card-head" style={{ marginBottom: 8 }}>
+                <p className="small muted">
+                  Jawaban dari <strong>{chatResult.model}</strong>
+                  {chatResult.streaming && <> · <span className="streaming-dot" aria-hidden="true" /> streaming…</>}
+                  {chatResult.stopped && <> · dihentikan</>}
+                  {chatResult.usage && (
+                    <> · token: prompt {num(chatResult.usage.prompt_tokens)}, jawaban {num(chatResult.usage.completion_tokens)}, total {num(chatResult.usage.total_tokens)}</>
+                  )}
+                </p>
+                {chatResult.reply && !chatResult.streaming && (
+                  <button type="button" className="btn btn-sm"
+                    onClick={() => copyText(chatResult.reply, toast, 'Jawaban disalin.')}>
+                    {icons.copy} Salin jawaban
+                  </button>
                 )}
-              </p>
-              <div className="chat-reply">{chatResult.reply}</div>
+              </div>
+              <div className="chat-reply" aria-live="polite">
+                {chatResult.reply || 'Menunggu token pertama…'}
+                {chatResult.streaming && <span className="chat-cursor" aria-hidden="true" />}
+              </div>
             </div>
           )}
           <div style={{ marginTop: 22 }}>
@@ -1109,7 +1274,7 @@ function AiPage({ toast, refreshBalance, go }) {
             <h2>Riwayat pemakaian</h2>
             <button type="button" className="btn btn-sm" onClick={() => usage.reload()}>{icons.refresh} Muat ulang</button>
           </div>
-          {usage.loading ? <Loading /> : usage.error
+          {usage.loading ? <Skeleton rows={4} label="Memuat riwayat pemakaian…" /> : usage.error
             ? <ErrorBox message={usage.error} onRetry={() => usage.reload()} />
             : usageRows.length === 0
               ? <Empty title="Belum ada pemakaian">Panggilan API pertamamu akan tercatat di sini.</Empty>

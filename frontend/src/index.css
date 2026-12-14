@@ -323,3 +323,78 @@ pre.code {
   .kv dd { text-align: left; margin-bottom: 8px; }
 }
 @media (min-width: 761px) { .mobile-top { display: none; } }
+
+/* ---------- poles premium: skeleton, quick-start, streaming ---------- */
+.sr-only {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap;
+}
+.skeleton { display: grid; gap: 12px; padding: 6px 0; }
+.skeleton-row {
+  height: 14px; border-radius: 7px; max-width: 100%;
+  background: linear-gradient(90deg, var(--surface-2) 25%, #f8fafc 50%, var(--surface-2) 75%);
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.4s ease-in-out infinite;
+}
+.skeleton-card { display: grid; gap: 12px; align-content: start; min-height: 150px; }
+@keyframes skeleton-shimmer {
+  from { background-position: 120% 0; }
+  to { background-position: -80% 0; }
+}
+.quickstart {
+  list-style: none; margin: 0; padding: 0;
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px;
+  counter-reset: langkah;
+}
+.quickstart li {
+  counter-increment: langkah; position: relative;
+  padding: 14px 14px 14px 52px; border: 1px solid var(--border);
+  border-radius: 12px; background: var(--surface);
+}
+.quickstart li::before {
+  content: counter(langkah); position: absolute; left: 14px; top: 14px;
+  width: 26px; height: 26px; border-radius: 50%;
+  background: var(--accent-soft); color: var(--accent);
+  font-weight: 800; font-size: 13px; display: grid; place-items: center;
+}
+.quickstart strong { display: block; font-size: 14.5px; margin-bottom: 2px; }
+.quickstart span { font-size: 13px; color: var(--ink-2); }
+.base-url {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  margin-top: 16px; padding: 12px 14px;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px;
+}
+.base-url code { font-weight: 700; flex: 1 1 auto; min-width: 0; }
+.streaming-dot {
+  display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--green); vertical-align: 0;
+  animation: streaming-pulse 1s ease-in-out infinite;
+}
+@keyframes streaming-pulse { 50% { opacity: .35; } }
+.chat-cursor {
+  display: inline-block; width: 8px; height: 1.05em; margin-left: 3px;
+  background: var(--accent); border-radius: 2px; vertical-align: text-bottom;
+  animation: streaming-pulse .8s steps(2) infinite;
+}
+/* sentuhan halus: kartu katalog terangkat tipis saat hover (desktop) */
+@media (hover: hover) {
+  .template-card { transition: border-color .15s, box-shadow .15s, transform .15s; }
+  .template-card:hover {
+    border-color: #c3d3ec; transform: translateY(-2px);
+    box-shadow: 0 2px 4px rgba(16, 27, 45, .05), 0 16px 32px -20px rgba(16, 27, 45, .28);
+  }
+  tbody tr { transition: background .12s; }
+  tbody tr:hover { background: #f8fafc; }
+}
+.btn:active:not(:disabled) { transform: translateY(1px); }
+@media (max-width: 760px) {
+  .quickstart { grid-template-columns: 1fr; }
+  .base-url .btn { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-row, .streaming-dot, .chat-cursor, .spinner { animation: none; }
+  .template-card { transition: none; }
+}
+/* Grid tidak boleh melebar mengikuti isi terlebar (tabel/pre):
+   tanpa ini halaman AI di HP melebar melewati layar. */
+.stack > *, .grid-2 > *, .grid-3 > *, .template-grid > *, .quickstart > * { min-width: 0; }
