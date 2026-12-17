@@ -57,6 +57,61 @@ const idemKey = () =>
 const rupiah = (n) => `Rp${Number(n || 0).toLocaleString('id-ID')}`
 const num = (n) => Number(n || 0).toLocaleString('id-ID')
 
+/* Angka hidup: count-up halus saat nilai berubah (saldo/kuota).
+   Reduced-motion -> nilai akhir langsung. Nilai akhir tetap yang
+   diumumkan pembaca layar (aria-label), angka berjalan aria-hidden. */
+function CountUp({ value, format = num, className }) {
+  const target = Number(value || 0)
+  const [shown, setShown] = useState(0)
+  const fromRef = useRef(0)
+  useEffect(() => {
+    const from = fromRef.current
+    if (from === target) return
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      fromRef.current = target
+      const id = requestAnimationFrame(() => setShown(target))
+      return () => cancelAnimationFrame(id)
+    }
+    let raf; const t0 = performance.now(); const dur = 700
+    const tick = (t) => {
+      const p = Math.min(1, (t - t0) / dur)
+      const eased = 1 - Math.pow(1 - p, 3)
+      const v = Math.round(from + (target - from) * eased)
+      setShown(v); fromRef.current = v
+      if (p < 1) raf = requestAnimationFrame(tick)
+      else fromRef.current = target
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [target])
+  return (
+    <span className={className} aria-label={format(target)}>
+      <span aria-hidden="true">{format(shown)}</span>
+    </span>
+  )
+}
+
+/* Reveal saat masuk layar (kartu fitur landing). Konten terlihat
+   secara default; kelas penyembunyi hanya dipasang JS dan ada
+   fallback waktu, jadi tanpa JS / IO gagal konten tetap utuh. */
+function useReveal(ref) {
+  useEffect(() => {
+    const rootEl = ref.current
+    if (!rootEl || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const els = rootEl.querySelectorAll('.reveal')
+    if (!('IntersectionObserver' in window) || els.length === 0) return
+    rootEl.classList.add('js-reveal')
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach((e) => {
+        if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target) }
+      })
+    }, { threshold: 0.12, rootMargin: '0px 0px -6% 0px' })
+    els.forEach((el) => io.observe(el))
+    const fallback = setTimeout(() => els.forEach((el) => el.classList.add('in')), 1600)
+    return () => { io.disconnect(); clearTimeout(fallback) }
+  }, [ref])
+}
+
 function fmtDate(v) {
   if (!v) return '—'
   const d = new Date(v)
@@ -158,7 +213,8 @@ function StatusBadge({ status }) {
     cancelled: ['Dibatalkan', ''], revoked: ['Dicabut', 'badge-red'],
   }
   const [label, cls] = map[s] || [status || '—', 'badge-blue']
-  return <span className={`badge ${cls}`}>{label}</span>
+  const live = s === 'running' || s === 'active' ? ' badge-live' : ''
+  return <span className={`badge ${cls}${live}`}>{label}</span>
 }
 function ConfirmModal({ title, children, confirmLabel, danger, busy, onConfirm, onClose }) {
   const ref = useRef(null)
@@ -241,6 +297,8 @@ function LedgerTable({ rows }) {
 
 /* ================= LANDING + LOGIN/DAFTAR ================= */
 function Landing({ onAuth }) {
+  const rootRef = useRef(null)
+  useReveal(rootRef)
   const [mode, setMode] = useState('login')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -270,7 +328,7 @@ function Landing({ onAuth }) {
   ]
 
   return (
-    <div className="landing">
+    <div className="landing" ref={rootRef}>
       <header className="landing-top">
         <div className="brand"><span className="brand-mark">S</span>mini-SumoPod</div>
         <span className="badge badge-sandbox">SANDBOX · DEMO</span>
@@ -291,10 +349,12 @@ function Landing({ onAuth }) {
             </ul>
           </div>
           <div className="auth-card">
-            <h2>{isRegister ? 'Daftar akun' : 'Masuk'}</h2>
-            <p className="muted small" style={{ margin: '6px 0 18px' }}>
-              {isRegister ? 'Buat akun baru untuk mulai mencoba demo.' : 'Masuk untuk mengelola saldo, aplikasi, dan kuota AI.'}
-            </p>
+            <div key={mode} className="auth-head">
+              <h2>{isRegister ? 'Daftar akun' : 'Masuk'}</h2>
+              <p className="muted small" style={{ margin: '6px 0 18px' }}>
+                {isRegister ? 'Buat akun baru untuk mulai mencoba demo.' : 'Masuk untuk mengelola saldo, aplikasi, dan kuota AI.'}
+              </p>
+            </div>
             {error && <div className="alert alert-error" role="alert">{error}</div>}
             <form onSubmit={submit}>
               <div className="field">
@@ -324,8 +384,8 @@ function Landing({ onAuth }) {
           </div>
         </section>
         <section className="feature-grid" aria-label="Fitur">
-          {features.map((f) => (
-            <article key={f.title} className="feature-card">
+          {features.map((f, i) => (
+            <article key={f.title} className="feature-card reveal" style={{ '--d': `${i * 90}ms` }}>
               <div className="feature-icon">{f.icon}</div>
               <h3>{f.title}</h3><p>{f.text}</p>
             </article>
@@ -360,7 +420,7 @@ function Dashboard({ user, balance, go }) {
         <section className="balance-hero" aria-label="Saldo">
           <div>
             <div className="label">Saldo saat ini</div>
-            <div className="value">{rupiah(shownBalance)}</div>
+            <div className="value"><CountUp value={shownBalance} format={rupiah} /></div>
             <div className="small" style={{ opacity: .85 }}>Saldo sandbox untuk demo — bukan uang asli.</div>
           </div>
           <button type="button" className="btn" onClick={() => go('topup')}>{icons.plus} Topup saldo</button>
@@ -374,7 +434,7 @@ function Dashboard({ user, balance, go }) {
           </section>
           <section className="card stat">
             <div className="label">Kuota AI tersedia</div>
-            <div className="value">{quota.loading ? '…' : num(totalTokens)}</div>
+            <div className="value">{quota.loading ? '…' : <CountUp value={totalTokens} />}</div>
             <div className="sub">token dari {quotas.length} model</div>
           </section>
           <section className="card">
@@ -420,7 +480,7 @@ function WalletPage({ balance, go }) {
         <section className="balance-hero" aria-label="Saldo">
           <div>
             <div className="label">Saldo saat ini</div>
-            <div className="value">{rupiah(wallet.data?.balance ?? balance ?? 0)}</div>
+            <div className="value"><CountUp value={wallet.data?.balance ?? balance ?? 0} format={rupiah} /></div>
           </div>
           <button type="button" className="btn" onClick={() => go('topup')}>{icons.plus} Topup saldo</button>
         </section>
@@ -1124,7 +1184,7 @@ function AiPage({ toast, refreshBalance, go }) {
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
                       <strong>{q.model_name}</strong>
                       <span className="small muted">
-                        Tersedia <strong style={{ color: 'var(--ink)' }}>{num(avail)}</strong> token · terpakai {num(used)}
+                        Tersedia <strong style={{ color: 'var(--ink)' }}><CountUp value={avail} /></strong> token · terpakai {num(used)}
                       </span>
                     </div>
                     <div className="progress" role="progressbar" aria-valuemin="0"
@@ -1414,7 +1474,7 @@ function App() {
         <div className="sidebar-foot">
           <div className="sidebar-balance">
             <div className="label">Saldo</div>
-            <div className="value">{rupiah(balance ?? user.balance ?? 0)}</div>
+            <div className="value"><CountUp value={balance ?? user.balance ?? 0} format={rupiah} /></div>
           </div>
           <div className="sidebar-user">{user.email}</div>
           <button type="button" className="nav-item" onClick={logout}>{icons.logout}Keluar</button>
@@ -1425,13 +1485,13 @@ function App() {
         <header className="mobile-top">
           <div className="brand"><span className="brand-mark">S</span>mini-SumoPod</div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <strong>{rupiah(balance ?? user.balance ?? 0)}</strong>
+            <strong><CountUp value={balance ?? user.balance ?? 0} format={rupiah} /></strong>
             <button type="button" className="btn btn-sm" onClick={logout} aria-label="Keluar">
               {icons.logout}
             </button>
           </div>
         </header>
-        <main className="main">
+        <main className="main page-enter" key={view}>
           {view === 'dashboard' && <Dashboard {...pageProps} />}
           {view === 'topup' && <TopupPage {...pageProps} />}
           {view === 'deploy' && <DeployPage {...pageProps} />}

@@ -398,3 +398,155 @@ pre.code {
 /* Grid tidak boleh melebar mengikuti isi terlebar (tabel/pre):
    tanpa ini halaman AI di HP melebar melewati layar. */
 .stack > *, .grid-2 > *, .grid-3 > *, .template-grid > *, .quickstart > * { min-width: 0; }
+
+/* ---------- animasi premium SaaS (2026-12-18) ----------
+   Hanya transform/opacity; konten terlihat default (tanpa JS utuh);
+   reduced-motion mematikan semuanya di blok paling bawah. */
+:root { --ease: cubic-bezier(.22, 1, .36, 1); --ease-soft: cubic-bezier(.4, 0, .2, 1); }
+@keyframes rise { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+@keyframes rise-sm { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes pop { from { opacity: 0; transform: translateY(14px) scale(.97); } to { opacity: 1; transform: none; } }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes toast-in { from { opacity: 0; transform: translateY(16px) scale(.97); } to { opacity: 1; transform: none; } }
+@keyframes pulse-dot {
+  0% { box-shadow: 0 0 0 0 rgba(6, 118, 71, .45); }
+  70% { box-shadow: 0 0 0 6px rgba(6, 118, 71, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(6, 118, 71, 0); }
+}
+@keyframes pulse-amber { 50% { opacity: .35; } }
+@keyframes hero-sheen { from { background-position: 0% 50%; } to { background-position: 200% 50%; } }
+@keyframes brand-breathe { 0%, 100% { transform: none; } 50% { transform: translateY(-1.5px); } }
+
+/* landing: masuk bertahap */
+.landing-top { animation: rise-sm .55s var(--ease) both; }
+.hero > div:first-child > * { animation: rise .7s var(--ease) both; }
+.hero > div:first-child > *:nth-child(2) { animation-delay: .09s; }
+.hero-points li { animation: rise-sm .6s var(--ease) both; }
+.hero-points li:nth-child(1) { animation-delay: .2s; }
+.hero-points li:nth-child(2) { animation-delay: .29s; }
+.hero-points li:nth-child(3) { animation-delay: .38s; }
+.hero h1 .accent {
+  background: linear-gradient(92deg, var(--accent) 20%, #2e7de0 45%, var(--accent) 70%);
+  background-size: 200% 100%; -webkit-background-clip: text; background-clip: text;
+  -webkit-text-fill-color: transparent; color: transparent;
+  animation: hero-sheen 7s var(--ease-soft) infinite alternate;
+}
+.auth-card { animation: pop .75s var(--ease) .16s both; }
+.auth-head { animation: rise-sm .4s var(--ease) both; }
+.landing-foot { animation: fade-in .8s ease .5s both; }
+.brand-mark { animation: brand-breathe 4.5s ease-in-out infinite; }
+/* kartu fitur: reveal saat masuk layar (delay via --d dari React) */
+.js-reveal .reveal { opacity: 0; }
+.js-reveal .reveal.in { animation: rise .7s var(--ease) var(--d, 0ms) both; }
+.feature-card { transition: transform .25s var(--ease), box-shadow .25s var(--ease), border-color .25s; }
+.feature-icon { transition: transform .3s var(--ease), background .25s, color .25s; }
+@media (hover: hover) {
+  .feature-card:hover { transform: translateY(-4px); border-color: #c3d3ec;
+    box-shadow: 0 2px 4px rgba(16,27,45,.05), 0 20px 36px -20px rgba(16,27,45,.3); }
+  .feature-card:hover .feature-icon { transform: translateY(-2px) scale(1.06); background: var(--accent); color: #fff; }
+}
+
+/* app shell: halaman masuk + kartu stagger */
+.page-enter .page-head { animation: rise-sm .5s var(--ease) both; }
+.page-enter .stack > * { animation: rise .65s var(--ease) both; }
+.page-enter .stack > *:nth-child(2) { animation-delay: .08s; }
+.page-enter .stack > *:nth-child(3) { animation-delay: .16s; }
+.page-enter .stack > *:nth-child(4) { animation-delay: .24s; }
+.page-enter .stack > *:nth-child(n+5) { animation-delay: .3s; }
+.template-grid > * { animation: rise .6s var(--ease) both; }
+.template-grid > *:nth-child(2) { animation-delay: .07s; }
+.template-grid > *:nth-child(3) { animation-delay: .14s; }
+.template-grid > *:nth-child(4) { animation-delay: .21s; }
+.template-grid > *:nth-child(n+5) { animation-delay: .26s; }
+.grid-3 > *, .quickstart li { animation: rise .6s var(--ease) both; }
+.grid-3 > *:nth-child(2), .quickstart li:nth-child(2) { animation-delay: .08s; }
+.grid-3 > *:nth-child(3), .quickstart li:nth-child(3) { animation-delay: .16s; }
+.sidebar { animation: fade-in .5s ease both; }
+.mobile-top { animation: rise-sm .45s var(--ease) both; }
+
+/* navigasi: indikator aktif + ikon hidup */
+.nav-item { position: relative; transition: background .22s, color .22s, transform .22s var(--ease); }
+.nav-item svg { transition: transform .25s var(--ease); }
+.nav-item::before {
+  content: ""; position: absolute; left: -16px; top: 20%; height: 60%; width: 3.5px;
+  border-radius: 0 4px 4px 0; background: var(--accent);
+  transform: scaleY(0); transition: transform .3s var(--ease);
+}
+.nav-item.active::before { transform: scaleY(1); }
+.nav-item.active svg { transform: scale(1.12); }
+@media (hover: hover) { .nav-item:hover svg { transform: translateX(2px) scale(1.06); } }
+.bottom-nav button { transition: background .22s, color .22s; }
+.bottom-nav button svg { transition: transform .3s var(--ease); }
+.bottom-nav button.active svg { transform: translateY(-2px) scale(1.14); }
+.bottom-nav button:active svg { transform: scale(.92); }
+
+/* saldo hero: gradien hidup + angka tabular */
+.balance-hero {
+  position: relative; overflow: hidden; isolation: isolate;
+  background: linear-gradient(120deg, #124aab, #175cd3 35%, #2e7de0 60%, #175cd3 85%, #124aab);
+  background-size: 220% 220%; animation: hero-sheen 9s ease-in-out infinite alternate;
+}
+.balance-hero::after {
+  content: ""; position: absolute; z-index: -1; right: -70px; top: -90px;
+  width: 240px; height: 240px; border-radius: 50%;
+  background: radial-gradient(circle, rgba(255,255,255,.28), rgba(255,255,255,0) 68%);
+}
+.balance-hero .value, .stat .value, .sidebar-balance .value, .price {
+  font-variant-numeric: tabular-nums;
+}
+
+/* status container hidup */
+.badge { transition: background .25s, color .25s; }
+.badge-live::before { animation: pulse-dot 1.8s ease-out infinite; }
+.badge-amber::before { animation: pulse-amber 1.1s ease-in-out infinite; }
+.deploy-card { transition: transform .25s var(--ease), box-shadow .25s var(--ease), border-color .25s; }
+@media (hover: hover) {
+  .deploy-card:hover { transform: translateY(-3px); border-color: #c3d3ec;
+    box-shadow: 0 2px 4px rgba(16,27,45,.05), 0 18px 34px -20px rgba(16,27,45,.3); }
+}
+.progress > div {
+  transition: width .7s var(--ease);
+  background: linear-gradient(90deg, var(--accent), #2e7de0);
+}
+
+/* modal, toast, alert, invoice, key */
+.modal-backdrop { animation: fade-in .25s ease both; backdrop-filter: blur(3px); }
+.modal { animation: pop .38s var(--ease) both; }
+.toast { animation: toast-in .42s var(--ease) both; }
+.alert { animation: rise-sm .4s var(--ease) both; }
+.invoice, .key-reveal { animation: pop .5s var(--ease) both; }
+.chat-reply { animation: rise-sm .4s var(--ease) both; }
+.empty { animation: fade-in .5s ease both; }
+
+/* kontrol terasa responsif */
+.btn { transition: background .18s, border-color .18s, transform .18s var(--ease), box-shadow .18s; }
+@media (hover: hover) {
+  .btn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 8px 18px -10px rgba(16,27,45,.4); }
+}
+.btn:active:not(:disabled) { transform: translateY(0) scale(.98); }
+.input { transition: border-color .18s, box-shadow .18s; }
+.choice { transition: border-color .2s, background .2s, transform .2s var(--ease), box-shadow .2s; }
+.choice:active { transform: scale(.985); }
+.choice.selected { transform: translateY(-1px); }
+.list-row { transition: background .18s; }
+@media (hover: hover) { .list-row:hover { background: #f8fafc; } }
+.quickstart li { transition: transform .25s var(--ease), border-color .25s; }
+@media (hover: hover) { .quickstart li:hover { transform: translateY(-2px); border-color: #c3d3ec; } }
+
+/* reduced-motion: semua diam, keadaan akhir langsung */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important; animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important; scroll-behavior: auto !important;
+  }
+  .js-reveal .reveal { opacity: 1; }
+  .hero h1 .accent { -webkit-text-fill-color: var(--accent); color: var(--accent); }
+}
+/* HP sempit: brand tidak boleh patah dua baris */
+.brand { white-space: nowrap; }
+@media (max-width: 400px) {
+  .landing-top { padding: 14px 16px; }
+  .brand { font-size: 16px; gap: 8px; }
+  .brand-mark { width: 30px; height: 30px; font-size: 15px; }
+  .badge-sandbox { font-size: 11px; padding: 2px 7px; }
+}
