@@ -134,7 +134,7 @@ const icons = {
   dashboard: <I d={<><rect x="3" y="3" width="8" height="8" rx="2" /><rect x="13" y="3" width="8" height="5" rx="2" /><rect x="13" y="10" width="8" height="11" rx="2" /><rect x="3" y="13" width="8" height="8" rx="2" /></>} />,
   wallet: <I d={<><path d="M3 7a2 2 0 0 1 2-2h13a1 1 0 0 1 1 1v2" /><path d="M3 7v10a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2Z" /><circle cx="16.5" cy="14" r="1" fill="currentColor" /></>} />,
   server: <I d={<><rect x="3" y="4" width="18" height="7" rx="2" /><rect x="3" y="13" width="18" height="7" rx="2" /><circle cx="7" cy="7.5" r="1" fill="currentColor" /><circle cx="7" cy="16.5" r="1" fill="currentColor" /></>} />,
-  spark: <I d={<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z" />} />,
+  key: <I d={<><circle cx="8" cy="15" r="4.5" /><path d="m11.2 11.8 8.3-8.3" /><path d="M16 7l3 3" /><path d="M13.5 9.5l2.5 2.5" /></>} />,
   list: <I d={<><path d="M8 6h13M8 12h13M8 18h13" /><circle cx="4" cy="6" r="1" fill="currentColor" /><circle cx="4" cy="12" r="1" fill="currentColor" /><circle cx="4" cy="18" r="1" fill="currentColor" /></>} />,
   logout: <I d={<><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><path d="m16 17 5-5-5-5M21 12H9" /></>} />,
   check: <I size={18} d={<path d="M20 6 9 17l-5-5" />} />,
@@ -147,7 +147,7 @@ const NAV = [
   { id: 'dashboard', label: 'Dashboard', icon: icons.dashboard },
   { id: 'topup', label: 'Topup Saldo', icon: icons.wallet },
   { id: 'deploy', label: 'Deploy App', icon: icons.server },
-  { id: 'ai', label: 'AI & API Key', icon: icons.spark },
+  { id: 'ai', label: 'AI & API Key', icon: icons.key },
   { id: 'wallet', label: 'Riwayat Saldo', icon: icons.list },
 ]
 
@@ -321,31 +321,38 @@ function Landing({ onAuth }) {
   }
 
   const features = [
-    { icon: icons.wallet, title: 'Topup saldo', text: 'Isi saldo via QRIS atau Virtual Account. Mode sandbox — uangnya tidak asli, aman untuk mencoba.' },
-    { icon: icons.server, title: 'Deploy container', text: 'Pilih template, beri nama, aplikasi langsung jalan dengan URL sendiri. Bayar per jam dari saldo.' },
-    { icon: icons.spark, title: 'Jualan AI', text: 'Beli paket kuota token model AI, buat API key, lalu panggil endpoint chat yang kompatibel OpenAI.' },
-    { icon: icons.list, title: 'Transparan', text: 'Setiap rupiah tercatat di riwayat saldo. Tidak ada biaya tersembunyi di demo ini.' },
+    { icon: icons.wallet, cls: 'feature-wide feature-dark', title: 'Topup saldo sandbox', text: 'Buat tagihan QRIS atau Virtual Account, lalu klik simulasi bayar. Saldo bertambah untuk mencoba alurnya — tidak ada uang asli yang berpindah.' },
+    { icon: icons.server, cls: 'feature-wide', title: 'Deploy dari template', text: 'Pilih n8n, Uptime Kuma, WordPress, atau Static Web, beri nama, lalu container dijalankan dan ditagih per jam dari saldo demo.' },
+    { icon: icons.key, cls: 'feature-wide', title: 'Kuota AI & API key', text: 'Beli paket kuota dari saldo, buat API key, lalu panggil endpoint /v1/chat/completions yang kompatibel dengan format OpenAI.' },
+    { icon: icons.list, cls: 'feature-ledger', title: 'Riwayat saldo', text: 'Topup, biaya deploy, dan pembelian kuota dicatat sebagai mutasi, jadi asal-usul saldo bisa ditelusuri satu per satu.' },
+  ]
+  const templates = [
+    ['n8n', 'otomasi workflow', 'Rp500/jam'],
+    ['Uptime Kuma', 'monitor website', 'Rp250/jam'],
+    ['WordPress', 'CMS + MariaDB pendamping', 'Rp500/jam'],
+    ['Static Web', 'nginx untuk HTML/CSS/JS', 'Rp150/jam'],
   ]
 
   return (
     <div className="landing" ref={rootRef}>
       <header className="landing-top">
         <div className="brand"><span className="brand-mark">S</span>mini-SumoPod</div>
-        <span className="badge badge-sandbox">SANDBOX · DEMO</span>
+        <span className="sandbox-note">Mode sandbox — pembayaran tidak asli</span>
       </header>
       <main className="landing-main">
         <section className="hero">
           <div>
-            <h1>Cloud kecil untuk <span className="accent">deploy app &amp; jualan AI</span>, dalam satu saldo.</h1>
+            <p className="hero-kicker">Demo seleksi magang, dibuat Meyzel Jhofany Yuana</p>
+            <h1>Topup, deploy container, dan API key AI dari satu saldo.</h1>
             <p className="hero-sub">
-              <strong>mini-SumoPod — demo seleksi magang.</strong> Ini versi mini yang dibuat untuk
-              tugas seleksi: topup saldo (sandbox), deploy container dari template, dan menjual
-              kuota AI lewat API key. Bukan layanan SumoPod resmi.
+              Ini versi mini untuk tugas seleksi: isi saldo lewat simulasi QRIS/VA,
+              jalankan container dari template, lalu pakai saldo yang sama untuk
+              membeli kuota AI. <strong>Bukan layanan SumoPod resmi.</strong>
             </p>
             <ul className="hero-points">
-              <li>{icons.check}<span>Daftar sendiri dalam hitungan detik, tanpa kartu kredit.</span></li>
-              <li>{icons.check}<span>Pembayaran sandbox: simulasikan bayar, saldo langsung bertambah.</span></li>
-              <li>{icons.check}<span>API chat kompatibel OpenAI — cukup ganti base URL &amp; API key.</span></li>
+              <li>{icons.check}<span>Daftar memakai email dan password, langsung masuk ke dashboard demo.</span></li>
+              <li>{icons.check}<span>Tagihan QRIS/VA dibayar lewat tombol simulasi; dana sungguhan tidak berpindah.</span></li>
+              <li>{icons.check}<span>API key dipakai ke <span className="mono">/v1/chat/completions</span>, formatnya mengikuti OpenAI.</span></li>
             </ul>
           </div>
           <div className="auth-card">
@@ -360,14 +367,14 @@ function Landing({ onAuth }) {
               <div className="field">
                 <label htmlFor="auth-email">Email</label>
                 <input id="auth-email" className="input" type="email" required autoComplete="email"
-                  value={email} onChange={(e) => setEmail(e.target.value)} placeholder="kamu@contoh.id" />
+                  value={email} onChange={(e) => setEmail(e.target.value)} placeholder="nama@email.com" />
               </div>
               <div className="field">
                 <label htmlFor="auth-password">Password</label>
                 <input id="auth-password" className="input" type="password" required minLength={isRegister ? 10 : undefined} maxLength={72}
                   autoComplete={isRegister ? 'new-password' : 'current-password'}
                   value={password} onChange={(e) => setPassword(e.target.value)}
-                  placeholder={isRegister ? 'Minimal 10 karakter' : 'Passwordmu'} />
+                  placeholder={isRegister ? 'Minimal 10 karakter' : 'Password akunmu'} />
                 {isRegister && <p className="hint">Minimal 10 karakter, bukan password umum.</p>}
               </div>
               <button type="submit" className="btn btn-primary btn-block" disabled={busy}>
@@ -383,9 +390,29 @@ function Landing({ onAuth }) {
             </p>
           </div>
         </section>
+        <section className="proof-panel" aria-label="Template dan contoh API">
+          <div className="proof-templates">
+            <h2>Template yang bisa dideploy</h2>
+            <p>Tarif katalog demo, ditagih per jam dari saldo sandbox.</p>
+            <ul>
+              {templates.map(([name, desc, price]) => (
+                <li key={name}><strong>{name}</strong><span>{desc}</span><span className="proof-price">{price}</span></li>
+              ))}
+            </ul>
+          </div>
+          <div className="proof-api">
+            <h2>Contoh panggilan API</h2>
+            <pre tabIndex="0">{`curl https://minisumopod.my.id/v1/chat/completions \\
+  -H "Authorization: Bearer <API_KEY_KAMU>" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"nama-model","messages":[
+        {"role":"user","content":"Halo!"}]}'`}</pre>
+            <p>API key dibuat setelah masuk dan hanya ditampilkan sekali. Nama model dipilih dari katalog di dashboard, dan kuota berkurang sesuai token yang dipakai.</p>
+          </div>
+        </section>
         <section className="feature-grid" aria-label="Fitur">
           {features.map((f, i) => (
-            <article key={f.title} className="feature-card reveal" style={{ '--d': `${i * 90}ms` }}>
+            <article key={f.title} className={`feature-card ${f.cls}`} style={{ '--d': `${i * 90}ms` }}>
               <div className="feature-icon">{f.icon}</div>
               <h3>{f.title}</h3><p>{f.text}</p>
             </article>
@@ -441,7 +468,7 @@ function Dashboard({ user, balance, go }) {
             <div className="label" style={{ fontSize: 13, color: 'var(--muted)', fontWeight: 600, marginBottom: 10 }}>Aksi cepat</div>
             <div className="quick-actions">
               <button type="button" className="btn btn-sm" onClick={() => go('deploy')}>{icons.server} Deploy app</button>
-              <button type="button" className="btn btn-sm" onClick={() => go('ai')}>{icons.spark} Beli kuota AI</button>
+              <button type="button" className="btn btn-sm" onClick={() => go('ai')}>{icons.key} Beli kuota AI</button>
               <button type="button" className="btn btn-sm" onClick={() => go('wallet')}>{icons.list} Riwayat</button>
             </div>
           </section>
@@ -1145,7 +1172,7 @@ function AiPage({ toast, refreshBalance, go }) {
                   {modelList.map((m) => (
                     <article key={m.id} className="card template-card">
                       <div className="t-head">
-                        <span className="template-icon" aria-hidden="true">{icons.spark}</span>
+                        <span className="template-icon" aria-hidden="true">{icons.server}</span>
                         <div>
                           <h3>{m.name}</h3>
                           <p className="small muted">{m.provider_label || m.slug}</p>

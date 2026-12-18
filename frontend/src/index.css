@@ -1,6 +1,6 @@
 /* mini-SumoPod — terang bersih, satu aksen biru matang. */
 :root {
-  --bg: #f5f7fa;
+  --bg: #f7f5f0;
   --surface: #ffffff;
   --surface-2: #eef2f7;
   --ink: #0f1b2d;
@@ -18,7 +18,7 @@
   --red-soft: #feecea;
   --radius: 14px;
   --shadow: 0 1px 2px rgba(16, 27, 45, .05), 0 8px 24px -16px rgba(16, 27, 45, .18);
-  --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --sans: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", Consolas, monospace;
 }
 * { box-sizing: border-box; }
@@ -89,19 +89,20 @@ textarea.input { min-height: 96px; resize: vertical; }
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   max-width: 1160px; width: 100%; margin: 0 auto; padding: 18px 20px;
 }
-.brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 18px; color: var(--ink); }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 18px; color: var(--ink); white-space: nowrap; flex: none; }
 .brand-mark {
-  width: 34px; height: 34px; border-radius: 9px; flex: none;
-  background: var(--accent); color: #fff; display: grid; place-items: center;
-  font-weight: 800; font-size: 17px;
+  width: 34px; height: 34px; border-radius: 7px; flex: none;
+  background: var(--ink); color: #fff; display: grid; place-items: center;
+  font-weight: 800; font-size: 17px; box-shadow: inset 0 -3px 0 #e8a33d;
 }
+.sandbox-note { color: #7a4a12; font-size: 13px; font-weight: 600; text-align: right; }
 .landing-main { flex: 1; width: 100%; max-width: 1160px; margin: 0 auto; padding: 24px 20px 56px; }
 .hero {
   display: grid; grid-template-columns: 1.15fr .85fr; gap: 40px; align-items: start;
   padding: 28px 0 40px;
 }
-.hero h1 { font-size: clamp(30px, 4.6vw, 46px); font-weight: 800; letter-spacing: -.025em; }
-.hero h1 .accent { color: var(--accent); }
+.hero-kicker { color: var(--accent-dark); font-size: 14px; font-weight: 700; margin-bottom: 14px; }
+.hero h1 { font-size: clamp(32px, 4.4vw, 48px); font-weight: 800; letter-spacing: -.03em; color: var(--ink); max-width: 12.5em; }
 .hero-sub { margin-top: 16px; font-size: 17px; color: var(--ink-2); max-width: 34em; }
 .hero-points { margin: 22px 0 0; padding: 0; list-style: none; display: grid; gap: 10px; }
 .hero-points li { display: flex; gap: 10px; align-items: flex-start; color: var(--ink-2); }
@@ -114,17 +115,45 @@ textarea.input { min-height: 96px; resize: vertical; }
 .auth-switch { margin-top: 16px; text-align: center; font-size: 14px; color: var(--ink-2); }
 .link-btn { background: none; border: none; padding: 0; color: var(--accent); font-weight: 700; font-size: inherit; }
 .link-btn:hover { text-decoration: underline; }
-.feature-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+.proof-panel { animation: rise .7s var(--ease) .25s both;
+  position: relative; overflow: hidden; display: grid; grid-template-columns: 1fr 1.08fr;
+  gap: 0; background: var(--surface); border: 1px solid #d8d2c4; border-radius: 16px;
+  box-shadow: var(--shadow); margin-bottom: 18px;
+}
+.proof-panel::before {
+  content: ""; position: absolute; top: 0; left: 0; height: 3px; width: 34%;
+  background: #e8a33d; animation: proof-line 7s ease-in-out infinite alternate;
+}
+@keyframes proof-line { from { transform: translateX(0); } to { transform: translateX(194%); } }
+.proof-templates, .proof-api { padding: 24px; min-width: 0; }
+.proof-api { background: #10233d; color: #eaf1fb; }
+.proof-panel h2 { font-size: 18px; font-weight: 800; letter-spacing: -.015em; }
+.proof-templates > p, .proof-api > p { color: var(--muted); font-size: 13.5px; margin-top: 5px; }
+.proof-api > p { color: #b9c9de; }
+.proof-templates ul { list-style: none; margin: 16px 0 0; padding: 0; }
+.proof-templates li {
+  display: grid; grid-template-columns: 118px 1fr auto; gap: 12px; align-items: baseline;
+  padding: 10px 0; border-top: 1px solid #e7e1d4; font-size: 14px;
+}
+.proof-templates li span { color: var(--ink-2); }
+.proof-templates .proof-price { color: var(--ink); font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.proof-api pre {
+  margin: 16px 0 12px; overflow-x: auto; white-space: pre; font-family: var(--mono);
+  font-size: 12.5px; line-height: 1.65; color: #dceaff;
+}
+.feature-grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 16px; }
 .feature-card {
-  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
-  padding: 20px; box-shadow: var(--shadow);
+  grid-column: span 7; background: var(--surface); border: 1px solid var(--border);
+  border-radius: 12px; padding: 22px; box-shadow: none;
 }
-.feature-icon {
-  width: 40px; height: 40px; border-radius: 10px; background: var(--accent-soft);
-  color: var(--accent); display: grid; place-items: center; margin-bottom: 12px;
-}
-.feature-card h3 { font-size: 15.5px; font-weight: 700; margin-bottom: 6px; }
-.feature-card p { font-size: 13.5px; color: var(--ink-2); }
+.feature-card:nth-child(1) { grid-column: span 5; }
+.feature-card:nth-child(4) { grid-column: span 5; background: #fffaf0; border-color: #eadfc6; }
+.feature-dark { background: var(--ink); border-color: var(--ink); color: #fff; }
+.feature-dark p { color: #c7d3e4 !important; }
+.feature-dark .feature-icon { color: #f2b04e; }
+.feature-icon { color: var(--accent); display: block; margin-bottom: 12px; }
+.feature-card h3 { font-size: 17px; font-weight: 800; margin-bottom: 6px; letter-spacing: -.01em; }
+.feature-card p { font-size: 14px; color: var(--ink-2); max-width: 38em; }
 .landing-foot { text-align: center; padding: 20px; color: var(--muted); font-size: 13px; }
 
 /* ---------- app shell ---------- */
@@ -291,7 +320,8 @@ pre.code {
 /* ---------- responsif ---------- */
 @media (max-width: 960px) {
   .hero { grid-template-columns: 1fr; gap: 28px; padding-top: 10px; }
-  .feature-grid { grid-template-columns: 1fr 1fr; }
+  .proof-panel { animation: rise .7s var(--ease) .25s both; grid-template-columns: 1fr; }
+  .feature-card, .feature-card:nth-child(1), .feature-card:nth-child(4) { grid-column: span 6; }
   .grid-3 { grid-template-columns: 1fr; }
 }
 @media (max-width: 760px) {
@@ -299,7 +329,10 @@ pre.code {
   .sidebar { display: none; }
   .main { padding: 20px 16px 104px; }
   .grid-2, .method-grid { grid-template-columns: 1fr; }
-  .feature-grid { grid-template-columns: 1fr; }
+  .feature-card, .feature-card:nth-child(1), .feature-card:nth-child(4) { grid-column: 1 / -1; }
+  .proof-templates, .proof-api { padding: 19px; }
+  .proof-templates li { grid-template-columns: 104px 1fr; }
+  .proof-templates .proof-price { grid-column: 2; }
   .card, .auth-card { padding: 18px; }
   .mobile-top {
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -425,12 +458,6 @@ pre.code {
 .hero-points li:nth-child(1) { animation-delay: .2s; }
 .hero-points li:nth-child(2) { animation-delay: .29s; }
 .hero-points li:nth-child(3) { animation-delay: .38s; }
-.hero h1 .accent {
-  background: linear-gradient(92deg, var(--accent) 20%, #2e7de0 45%, var(--accent) 70%);
-  background-size: 200% 100%; -webkit-background-clip: text; background-clip: text;
-  -webkit-text-fill-color: transparent; color: transparent;
-  animation: hero-sheen 7s var(--ease-soft) infinite alternate;
-}
 .auth-card { animation: pop .75s var(--ease) .16s both; }
 .auth-head { animation: rise-sm .4s var(--ease) both; }
 .landing-foot { animation: fade-in .8s ease .5s both; }
@@ -438,12 +465,12 @@ pre.code {
 /* kartu fitur: reveal saat masuk layar (delay via --d dari React) */
 .js-reveal .reveal { opacity: 0; }
 .js-reveal .reveal.in { animation: rise .7s var(--ease) var(--d, 0ms) both; }
-.feature-card { transition: transform .25s var(--ease), box-shadow .25s var(--ease), border-color .25s; }
+.feature-card { animation: rise .7s var(--ease) both; transition: transform .25s var(--ease), box-shadow .25s var(--ease), border-color .25s; }
 .feature-icon { transition: transform .3s var(--ease), background .25s, color .25s; }
 @media (hover: hover) {
   .feature-card:hover { transform: translateY(-4px); border-color: #c3d3ec;
     box-shadow: 0 2px 4px rgba(16,27,45,.05), 0 20px 36px -20px rgba(16,27,45,.3); }
-  .feature-card:hover .feature-icon { transform: translateY(-2px) scale(1.06); background: var(--accent); color: #fff; }
+  .feature-card:hover .feature-icon { transform: translateY(-2px); }
 }
 
 /* app shell: halaman masuk + kartu stagger */
@@ -483,8 +510,7 @@ pre.code {
 /* saldo hero: gradien hidup + angka tabular */
 .balance-hero {
   position: relative; overflow: hidden; isolation: isolate;
-  background: linear-gradient(120deg, #124aab, #175cd3 35%, #2e7de0 60%, #175cd3 85%, #124aab);
-  background-size: 220% 220%; animation: hero-sheen 9s ease-in-out infinite alternate;
+  background: #124aab;
 }
 .balance-hero::after {
   content: ""; position: absolute; z-index: -1; right: -70px; top: -90px;
@@ -535,49 +561,18 @@ pre.code {
 
 /* ---------- ambient berkelanjutan (2026-12-18) ----------
    Desktop terasa diam setelah animasi masuk: kartu auth melayang
-   10px/7dtk bolak-balik (jeda saat hover/fokus agar tidak mengganggu
-   ketik/klik), dua orb gradien hero bergeser terlihat, ikon fitur &
+   6px/7dtk bolak-balik (jeda saat hover/fokus agar tidak mengganggu
+   ketik/klik), garis panel bukti bergerak, ikon fitur &
    poin hero melayang bergantian. Hanya transform/opacity; orb
    radial-gradient tanpa filter blur besar. Reduced-motion di bawah
    mematikan semuanya. */
-@keyframes auth-float {
-  from { transform: translateY(0); }
-  to { transform: translateY(-10px); }
-}
-@keyframes hero-orb-drift {
-  from { transform: translate(0, 0) scale(1); }
-  to { transform: translate(-20px, 16px) scale(1.07); }
-}
-@keyframes hero-orb-drift-b {
-  from { transform: translate(0, 0) scale(1.06); }
-  to { transform: translate(16px, -14px) scale(1); }
-}
 @keyframes icon-float {
   from { transform: translateY(0); }
   to { transform: translateY(-5px); }
 }
 
-.hero { position: relative; isolation: isolate; }
-.hero::before, .hero::after {
-  content: ""; position: absolute; z-index: -1; border-radius: 50%;
-  pointer-events: none;
-}
-.hero::before {
-  width: 540px; height: 540px; right: -120px; top: -170px;
-  background: radial-gradient(circle, rgba(23, 92, 211, .30) 0%, rgba(23, 92, 211, .15) 46%, rgba(23, 92, 211, 0) 70%);
-  animation: hero-orb-drift 9s ease-in-out infinite alternate;
-}
-.hero::after {
-  width: 420px; height: 420px; left: -150px; bottom: -190px;
-  background: radial-gradient(circle, rgba(46, 125, 224, .24) 0%, rgba(46, 125, 224, .11) 46%, rgba(46, 125, 224, 0) 70%);
-  animation: hero-orb-drift-b 11s ease-in-out infinite alternate;
-}
-/* masuk pop dulu, lalu melayang; jeda saat disentuh/diketik */
-.auth-card {
-  animation: pop .75s var(--ease) .16s both,
-             auth-float 7s ease-in-out 1s infinite alternate;
-}
-.auth-card:hover, .auth-card:focus-within { animation-play-state: running, paused; }
+.hero { position: relative; }
+/* kartu auth diam: form tidak boleh bergerak saat mau diklik/diketik */
 .hero-points svg { animation: icon-float 2.7s ease-in-out infinite alternate; }
 .hero-points li:nth-child(2) svg { animation-delay: -1.8s; }
 .hero-points li:nth-child(3) svg { animation-delay: -3.6s; }
@@ -585,8 +580,6 @@ pre.code {
 .feature-card:nth-child(2) .feature-icon svg { animation-delay: -1.35s; }
 .feature-card:nth-child(3) .feature-icon svg { animation-delay: -2.7s; }
 .feature-card:nth-child(4) .feature-icon svg { animation-delay: -4.05s; }
-/* orb saldo dashboard ikut bergeser pelan */
-.balance-hero::after { animation: hero-orb-drift 8s ease-in-out infinite alternate; }
 
 /* reduced-motion: semua diam, keadaan akhir langsung */
 @media (prefers-reduced-motion: reduce) {
@@ -595,13 +588,15 @@ pre.code {
     transition-duration: .01ms !important; scroll-behavior: auto !important;
   }
   .js-reveal .reveal { opacity: 1; }
-  .hero h1 .accent { -webkit-text-fill-color: var(--accent); color: var(--accent); }
-}
-/* HP sempit: brand tidak boleh patah dua baris */
-.brand { white-space: nowrap; }
+  /* HP sempit: brand tidak boleh patah dua baris */
+.brand { white-space: nowrap; flex: none; }
 @media (max-width: 400px) {
   .landing-top { padding: 14px 16px; }
   .brand { font-size: 16px; gap: 8px; }
   .brand-mark { width: 30px; height: 30px; font-size: 15px; }
   .badge-sandbox { font-size: 11px; padding: 2px 7px; }
+  .sandbox-note { font-size: 11.5px; max-width: 128px; }
+  .proof-api pre { white-space: pre-wrap; word-break: break-all; font-size: 11.5px; }
 }
+
+.hero-points .mono { white-space: nowrap; word-break: normal; }
