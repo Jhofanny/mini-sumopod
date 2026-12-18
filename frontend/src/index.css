@@ -138,7 +138,8 @@ textarea.input { min-height: 96px; resize: vertical; }
 .proof-templates li span { color: var(--ink-2); }
 .proof-templates .proof-price { color: var(--ink); font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .proof-api pre {
-  margin: 16px 0 12px; overflow-x: auto; white-space: pre; font-family: var(--mono);
+  margin: 16px 0 12px; max-width: 100%; box-sizing: border-box;
+  overflow-x: auto; white-space: pre; font-family: var(--mono);
   font-size: 12.5px; line-height: 1.65; color: #dceaff;
 }
 .feature-grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 16px; }
@@ -331,6 +332,10 @@ pre.code {
   .grid-2, .method-grid { grid-template-columns: 1fr; }
   .feature-card, .feature-card:nth-child(1), .feature-card:nth-child(4) { grid-column: 1 / -1; }
   .proof-templates, .proof-api { padding: 19px; }
+  .proof-api pre {
+    overflow-x: visible; white-space: pre-wrap;
+    overflow-wrap: anywhere; word-break: break-word; font-size: 12px;
+  }
   .proof-templates li { grid-template-columns: 104px 1fr; }
   .proof-templates .proof-price { grid-column: 2; }
   .card, .auth-card { padding: 18px; }
@@ -588,7 +593,9 @@ pre.code {
     transition-duration: .01ms !important; scroll-behavior: auto !important;
   }
   .js-reveal .reveal { opacity: 1; }
-  /* HP sempit: brand tidak boleh patah dua baris */
+}
+
+/* HP sempit: brand tidak boleh patah dua baris */
 .brand { white-space: nowrap; flex: none; }
 @media (max-width: 400px) {
   .landing-top { padding: 14px 16px; }
@@ -596,7 +603,8 @@ pre.code {
   .brand-mark { width: 30px; height: 30px; font-size: 15px; }
   .badge-sandbox { font-size: 11px; padding: 2px 7px; }
   .sandbox-note { font-size: 11.5px; max-width: 128px; }
-  .proof-api pre { white-space: pre-wrap; word-break: break-all; font-size: 11.5px; }
+  .proof-api { padding: 18px 16px; }
+  .proof-api pre { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; font-size: 10.5px; }
 }
 
 .hero-points .mono { white-space: nowrap; word-break: normal; }

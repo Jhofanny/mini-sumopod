@@ -402,11 +402,16 @@ function Landing({ onAuth }) {
           </div>
           <div className="proof-api">
             <h2>Contoh panggilan API</h2>
-            <pre tabIndex="0">{`curl https://minisumopod.my.id/v1/chat/completions \\
+            <pre tabIndex="0">{`BASE_URL="https://minisumopod.my.id"
+curl "$BASE_URL/v1/chat/completions" \\
   -H "Authorization: Bearer <API_KEY_KAMU>" \\
   -H "Content-Type: application/json" \\
-  -d '{"model":"nama-model","messages":[
-        {"role":"user","content":"Halo!"}]}'`}</pre>
+  -d '{
+    "model": "nama-model",
+    "messages": [
+      {"role": "user", "content": "Halo!"}
+    ]
+  }'`}</pre>
             <p>API key dibuat setelah masuk dan hanya ditampilkan sekali. Nama model dipilih dari katalog di dashboard, dan kuota berkurang sesuai token yang dipakai.</p>
           </div>
         </section>
