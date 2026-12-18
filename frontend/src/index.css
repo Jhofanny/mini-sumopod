@@ -415,7 +415,7 @@ pre.code {
 }
 @keyframes pulse-amber { 50% { opacity: .35; } }
 @keyframes hero-sheen { from { background-position: 0% 50%; } to { background-position: 200% 50%; } }
-@keyframes brand-breathe { 0%, 100% { transform: none; } 50% { transform: translateY(-1.5px); } }
+@keyframes brand-breathe { 0%, 100% { transform: none; } 50% { transform: translateY(-3px) rotate(-3deg); } }
 
 /* landing: masuk bertahap */
 .landing-top { animation: rise-sm .55s var(--ease) both; }
@@ -532,6 +532,61 @@ pre.code {
 @media (hover: hover) { .list-row:hover { background: #f8fafc; } }
 .quickstart li { transition: transform .25s var(--ease), border-color .25s; }
 @media (hover: hover) { .quickstart li:hover { transform: translateY(-2px); border-color: #c3d3ec; } }
+
+/* ---------- ambient berkelanjutan (2026-12-18) ----------
+   Desktop terasa diam setelah animasi masuk: kartu auth melayang
+   10px/7dtk bolak-balik (jeda saat hover/fokus agar tidak mengganggu
+   ketik/klik), dua orb gradien hero bergeser terlihat, ikon fitur &
+   poin hero melayang bergantian. Hanya transform/opacity; orb
+   radial-gradient tanpa filter blur besar. Reduced-motion di bawah
+   mematikan semuanya. */
+@keyframes auth-float {
+  from { transform: translateY(0); }
+  to { transform: translateY(-10px); }
+}
+@keyframes hero-orb-drift {
+  from { transform: translate(0, 0) scale(1); }
+  to { transform: translate(-20px, 16px) scale(1.07); }
+}
+@keyframes hero-orb-drift-b {
+  from { transform: translate(0, 0) scale(1.06); }
+  to { transform: translate(16px, -14px) scale(1); }
+}
+@keyframes icon-float {
+  from { transform: translateY(0); }
+  to { transform: translateY(-5px); }
+}
+
+.hero { position: relative; isolation: isolate; }
+.hero::before, .hero::after {
+  content: ""; position: absolute; z-index: -1; border-radius: 50%;
+  pointer-events: none;
+}
+.hero::before {
+  width: 540px; height: 540px; right: -120px; top: -170px;
+  background: radial-gradient(circle, rgba(23, 92, 211, .30) 0%, rgba(23, 92, 211, .15) 46%, rgba(23, 92, 211, 0) 70%);
+  animation: hero-orb-drift 9s ease-in-out infinite alternate;
+}
+.hero::after {
+  width: 420px; height: 420px; left: -150px; bottom: -190px;
+  background: radial-gradient(circle, rgba(46, 125, 224, .24) 0%, rgba(46, 125, 224, .11) 46%, rgba(46, 125, 224, 0) 70%);
+  animation: hero-orb-drift-b 11s ease-in-out infinite alternate;
+}
+/* masuk pop dulu, lalu melayang; jeda saat disentuh/diketik */
+.auth-card {
+  animation: pop .75s var(--ease) .16s both,
+             auth-float 7s ease-in-out 1s infinite alternate;
+}
+.auth-card:hover, .auth-card:focus-within { animation-play-state: running, paused; }
+.hero-points svg { animation: icon-float 2.7s ease-in-out infinite alternate; }
+.hero-points li:nth-child(2) svg { animation-delay: -1.8s; }
+.hero-points li:nth-child(3) svg { animation-delay: -3.6s; }
+.feature-icon svg { animation: icon-float 2.7s ease-in-out infinite alternate; }
+.feature-card:nth-child(2) .feature-icon svg { animation-delay: -1.35s; }
+.feature-card:nth-child(3) .feature-icon svg { animation-delay: -2.7s; }
+.feature-card:nth-child(4) .feature-icon svg { animation-delay: -4.05s; }
+/* orb saldo dashboard ikut bergeser pelan */
+.balance-hero::after { animation: hero-orb-drift 8s ease-in-out infinite alternate; }
 
 /* reduced-motion: semua diam, keadaan akhir langsung */
 @media (prefers-reduced-motion: reduce) {
